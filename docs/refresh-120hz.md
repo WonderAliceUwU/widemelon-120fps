@@ -95,15 +95,16 @@ skipped. At x1 the game only makes 59 steps a second.
 Not done. To hold 120 in the normal mode the thread needs about 25 % less work. On a computer, without
 the 3D drawing, its time goes mostly to the geometry engine and its command queue, then the 2D layers.
 
-1. **Vulkan.** Before these builds it took the thread about 81 % (Turnip) to 86 % (system driver)
-   against OpenGL's 98 %, in the same place. The clock limit was not noted then, so measure it again. It
-   has no widescreen yet: `GPU3D_Vulkan.cpp` needs what `GPU3D_OpenGL.cpp` does with `WideMelon.h`.
+1. **Geometry engine.** The largest part: fewer steps for each command of the queue, and vertex and
+   clipping maths on NEON. The checksum of `tools/host` (`SUM=1`) shows if anything changes.
 2. **2D layers on another core.** The two screens' lines are drawn on the emulator thread. The hard part
-   is games that change registers or video memory in the middle of a picture; the checksum of `tools/host`
-   (`SUM=1`) shows if anything changes.
-3. **Geometry engine.** The largest part: fewer steps for each command of the queue, and vertex and
-   clipping maths on NEON. Same check.
-4. **Profile from the device.** The current one is from a computer, so it knows nothing of the OpenGL and
-   Vulkan code. Recording in the app would cover it.
-5. **The app's own frame log** (`wm120`, in the first prototype), to measure pictures a second and work a
+   is games that change registers or video memory in the middle of a picture. Same check.
+3. **Profile from the device.** The current one is from a computer, so it knows nothing of the OpenGL
+   code. Recording in the app would cover it.
+4. **The app's own frame log** (`wm120`, in the first prototype), to measure pictures a second and work a
    frame without reading a counter.
+
+Vulkan is not a way to it for now: it runs clearly worse than OpenGL on this console, as seen in play. Its
+emulator thread is less loaded (81-86 % against 98 %, before these builds), but that is not time to
+spare: a thread that waits for the graphics card shows as less loaded too, and the Vulkan code has many
+such waits. Where it waits has not been measured.
