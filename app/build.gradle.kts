@@ -21,6 +21,18 @@ data class LibrashaderAbiTarget(
 // app/build/generated/librashader (so without Rust). ./gradlew -Pprototype ...
 val localPrototype = project.hasProperty("prototype")
 
+// The prototype for one device's processor, ./gradlew -Pprototype -Pdevice=retroid-duo. On a processor
+// without these instructions it crashes; the build without -Pdevice runs on any 64-bit device.
+val deviceFlags = mapOf(
+    // Cortex-A720 and A520. Not -mcpu=cortex-a720: that turns on SVE, which this device's system does
+    // not allow (it is not in /proc/cpuinfo), and with +nosve clang 19 still tells the code it has SVE2.
+    "retroid-duo" to listOf("-march=armv8.6-a+crypto", "-mtune=cortex-a720"),
+)
+val targetDevice = project.findProperty("device") as String?
+require(targetDevice == null || (localPrototype && targetDevice in deviceFlags)) {
+    "-Pdevice needs -Pprototype, and is one of ${deviceFlags.keys}"
+}
+
 android {
     testBuildType = "release"
 
@@ -42,7 +54,7 @@ android {
         minSdk = AppConfig.minSdkVersion
         targetSdk = AppConfig.targetSdkVersion
         versionCode = AppConfig.versionCode
-        versionName = AppConfig.versionName
+        versionName = AppConfig.versionName + (targetDevice?.let { "-$it" } ?: "")
         manifestPlaceholders["appName"] = if (localPrototype) "WideMelon 120" else "@string/app_name"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -51,6 +63,10 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags("-std=c++17 -Wno-write-strings")
+                deviceFlags[targetDevice]?.let {
+                    cFlags.addAll(it)
+                    cppFlags.addAll(it)
+                }
             }
         }
         vectorDrawables.useSupportLibrary = true

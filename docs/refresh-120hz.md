@@ -3,8 +3,8 @@
 A DS refreshes 60 times a second and no patch can make a game draw more often. This prototype lets the
 emulated display refresh at 120 Hz while a patched game asks for it. No frames are generated.
 
-**State (2026-12-21): checked on a computer and a Retroid Pocket Duo.** The Android app builds, but it has not been run or
-measured on a device yet, so whether one keeps up with 120 is not known.
+**State (2026-12-21): plays on a Retroid Pocket Duo**, at a full 120 in its high performance mode in the
+scenes measured below. Not tried on other devices.
 
 ## How it works
 
@@ -54,5 +54,56 @@ which is x4 while a game is at 120 Hz and x2 otherwise. It can change while a ga
 ## Building
 
 Apply the patch in `melonDS-android-lib`, put librashader's headers and arm64 library in
-`app/build/generated/librashader` (or build it with Rust as usual, without `-Pprototype`), then
-`./gradlew -Pprototype :app:assembleGitHubProdRelease`. It installs beside WideMelon as "WideMelon 120".
+`app/build/generated/librashader` (or build it with Rust as usual, without `-Pprototype`), then,
+with `ANDROID_NDK_HOME` set to the NDK, `./gradlew -Pprototype :app:assembleGitHubProdRelease`. It
+installs beside WideMelon as "WideMelon 120".
+
+The core is built with a recorded profile (`tools/pgo/README.md`), on every 64-bit device.
+
+### For one device
+
+`-Pdevice=retroid-duo` adds the instructions and tuning of a Retroid Pocket Duo's processor (Cortex-A720
+and A520, ARMv8.6). It has the same package and key, so it replaces the general build and keeps its
+settings; its version ends in `-retroid-duo`. On an older processor it crashes: share the general build
+unless the other device is known to have the same instructions. Other devices go in `deviceFlags` in
+`app/build.gradle.kts`; check `/proc/cpuinfo` first, as a system can hide what its processor has (the Duo
+hides SVE). How much of its gain
+is from this and how much from the profile has not been measured apart.
+
+## Performance on a Retroid Pocket Duo
+
+Spider-Man: Web of Shadows at 120 Hz (`wos120` in 60fps-ds-3ds), standing still, OpenGL, the
+`retroid-duo` build, 2026-12-21:
+
+| | Normal mode | High performance mode |
+|---|---|---|
+| Fastest core's limit | 1.77 GHz | 2.80 GHz |
+| Pictures a second (the app's counter, read by eye) | about 100 (about 90 before the profile and device build) | not noted; the thread has time left, so the limiter holds 120 |
+| Emulator thread, share of a core | 98.5 % (no time left) | 82 % |
+| Whole console, unplugged (40-50 s each) | 3.9 W | 5.0 W (+29 %) |
+
+Nearly everything runs on that one thread, already on the fastest core, so its work a frame is what
+limits. The graphics chip is not the limit. When measuring, read
+`/sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq` first: the mode changes the result more than any
+build does.
+
+The ARM9 at x4 costs the same as at x2 in this game (measured on a computer): the time both CPUs wait is
+skipped. At x1 the game only makes 59 steps a second.
+
+### What could make it faster
+
+Not done. To hold 120 in the normal mode the thread needs about 25 % less work. On a computer, without
+the 3D drawing, its time goes mostly to the geometry engine and its command queue, then the 2D layers.
+
+1. **Vulkan.** Before these builds it took the thread about 81 % (Turnip) to 86 % (system driver)
+   against OpenGL's 98 %, in the same place. The clock limit was not noted then, so measure it again. It
+   has no widescreen yet: `GPU3D_Vulkan.cpp` needs what `GPU3D_OpenGL.cpp` does with `WideMelon.h`.
+2. **2D layers on another core.** The two screens' lines are drawn on the emulator thread. The hard part
+   is games that change registers or video memory in the middle of a picture; the checksum of `tools/host`
+   (`SUM=1`) shows if anything changes.
+3. **Geometry engine.** The largest part: fewer steps for each command of the queue, and vertex and
+   clipping maths on NEON. Same check.
+4. **Profile from the device.** The current one is from a computer, so it knows nothing of the OpenGL and
+   Vulkan code. Recording in the app would cover it.
+5. **The app's own frame log** (`wm120`, in the first prototype), to measure pictures a second and work a
+   frame without reading a counter.

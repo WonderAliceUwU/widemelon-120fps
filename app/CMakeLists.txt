@@ -118,6 +118,18 @@ if (TARGET core)
         target_compile_options(core PRIVATE
                 "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-O3>"
                 "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-flto=full>")
+
+        # Which code runs the most, recorded from games (tools/pgo): the output is the same, faster.
+        # Recorded on arm64, so only for it. Code without a recording is built as usual.
+        option(MELONDS_PGO "Build the core with its recorded profile" ON)
+        set(CORE_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/../tools/pgo/core.profdata")
+        if (MELONDS_PGO AND ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${CORE_PROFILE}")
+            message(STATUS "Core: built with its recorded profile")
+            target_compile_options(core PRIVATE
+                    "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-fprofile-instr-use=${CORE_PROFILE}>"
+                    "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-Wno-profile-instr-out-of-date>"
+                    "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-Wno-profile-instr-unprofiled>")
+        endif()
     endif()
     target_compile_definitions(core PUBLIC VK_NO_PROTOTYPES)
     if (MELONDS_HAS_ADRENOTOOLS)

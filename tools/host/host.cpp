@@ -1,6 +1,7 @@
 // Runs a game in the core without a screen, on a computer. host ROM --secs S [--save F] [--keys "t:MASKHEX:dur,..."] [--shot t1,t2,...] [--out PREFIX] [--codes codes.txt] [--watch ADDR,...] [--state-in F] [--state-out F (at the end)]
 // Times are in emulated seconds, so the same script means the same at x1 and x2.
 // Environment: REFRESH=1|2 ARM9X=1|2|4 or 0 (4 at 120 Hz, else 2), NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
+// Built with -DPROFILE=ON it runs the JIT and records which code runs to LLVM_PROFILE_FILE; NULL3D=1 leaves the software 3D renderer out (see tools/pgo)
 #include "NDS.h"
 #include "NDSCart.h"
 #include "GPU.h"
@@ -51,11 +52,23 @@ bool Addon_KeyDown(KeyType,void*){return false;} void Addon_RumbleStart(u32,void
 DynamicLibrary*DynamicLibrary_Load(const char*){return nullptr;} void DynamicLibrary_Unload(DynamicLibrary*){} void*DynamicLibrary_LoadFunction(DynamicLibrary*,const char*){return nullptr;}
 }
 static std::vector<double> Nums(const std::string&s){std::vector<double>r;std::stringstream q(s);std::string x;while(getline(q,x,','))r.push_back(atof(x.c_str()));return r;}
+#ifdef PROFILE
+#include "GPU3D_Soft.h"
+extern "C" int __llvm_profile_write_file(void);
+struct Null3D:SoftRenderer{void RenderFrame(GPU&)override{} void VCount144(GPU&)override{} void RestartFrame(GPU&)override{}};
+#endif
 int main(int c,char**v){
  std::map<std::string,std::string> o; for(int i=2;i+1<c;i+=2)o[v[i]]=v[i+1];
  std::ifstream f(v[1],std::ios::binary); std::vector<u8> rom((std::istreambuf_iterator<char>(f)),{});
- NDSArgs a; a.JIT=std::nullopt; auto nds=std::make_unique<NDS>(std::move(a),nullptr);
+ NDSArgs a; a.JIT=std::nullopt;
+#ifdef PROFILE
+ a.JIT=JITArgs{};
+#endif
+ auto nds=std::make_unique<NDS>(std::move(a),nullptr);
  NDSCart::NDSCartArgs ca; if(o.count("--save")){std::ifstream s(o["--save"],std::ios::binary);std::vector<u8> d((std::istreambuf_iterator<char>(s)),{});ca.SRAMLength=d.size();ca.SRAM=std::make_unique<u8[]>(d.size());memcpy(ca.SRAM.get(),d.data(),d.size());}
+#ifdef PROFILE
+ if(Env("NULL3D",0))nds->SetRenderer3D(std::make_unique<Null3D>());
+#endif
  nds->SetNDSCart(NDSCart::ParseROM(rom.data(),rom.size(),nullptr,std::move(ca)));
  nds->Reset(); nds->SetupDirectBoot("game.nds");  nds->Start(); nds->SkipsHaltedTime=!Env("NOSKIP",0); const bool sum=Env("SUM",0); u64 hash=1469598103934665603ull; const auto Mix=[&](const void*p,size_t n){const u32*q=(const u32*)p;for(size_t i=0;i<n/4;i++)hash=(hash^q[i])*1099511628211ull;};
  if(o.count("--codes")){std::ifstream q(o["--codes"]);std::string l;ARCode code{};code.Enabled=true;while(getline(q,l)){u32 x,y;if(l.empty()||l[0]=='#'||sscanf(l.c_str(),"%x %x",&x,&y)!=2)continue;code.Code.push_back(x);code.Code.push_back(y);}nds->AREngine.Cheats.push_back(code);}
@@ -79,4 +92,8 @@ int main(int c,char**v){
  if(o.count("--state-out")){Savestate st;nds->DoSavestate(&st);st.Finish();FILE*g=fopen(o["--state-out"].c_str(),"wb");fwrite(st.Buffer(),1,st.Length(),g);fclose(g);}
  double el=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
  printf("refresh x%g arm9 x%d: %ld frames for %.1f s of console time, %.3f s by its clock; sound %ld samples (%.1f a second); no-input frames %ld; took %.1f s\n",R,Env("ARM9X",1),frames,secs,(double)nds->GetSysClockCycles(0)/33513982.0,samples,samples/secs,lag,el);
- fflush(stdout); _exit(0); }
+ fflush(stdout);
+#ifdef PROFILE
+ __llvm_profile_write_file();
+#endif
+ _exit(0); }
