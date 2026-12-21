@@ -17,6 +17,10 @@ data class LibrashaderAbiTarget(
     val clangPrefix: String,
 )
 
+// A prototype beside the released app: arm64 only, the debug key, and librashader as already in
+// app/build/generated/librashader (so without Rust). ./gradlew -Pprototype ...
+val localPrototype = project.hasProperty("prototype")
+
 android {
     testBuildType = "release"
 
@@ -39,10 +43,10 @@ android {
         targetSdk = AppConfig.targetSdkVersion
         versionCode = AppConfig.versionCode
         versionName = AppConfig.versionName
-        manifestPlaceholders["appName"] = "@string/app_name"
+        manifestPlaceholders["appName"] = if (localPrototype) "WideMelon 120" else "@string/app_name"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86_64"))
+            abiFilters.addAll(if (localPrototype) listOf("arm64-v8a") else listOf("armeabi-v7a", "arm64-v8a", "x86_64"))
         }
         externalNativeBuild {
             cmake {
@@ -60,7 +64,8 @@ android {
         getByName("release") {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName(if (localPrototype) "debug" else "release")
+            if (localPrototype) applicationIdSuffix = ".p120"
             externalNativeBuild {
                 cmake {
                     arguments("-DMELONDS_ANDROID_DEBUG_BUILD=0")
@@ -526,13 +531,13 @@ tasks.register("verify") {
 
 tasks.named("preBuild").configure {
     dependsOn(regenerateVulkanSpirv)
-    dependsOn(buildLibrashaderAndroid)
+    if (!localPrototype) dependsOn(buildLibrashaderAndroid)
 }
 
 tasks.matching {
     it.name.startsWith("configureCMake") || it.name.startsWith("externalNativeBuild")
 }.configureEach {
-    dependsOn(buildLibrashaderAndroid)
+    if (!localPrototype) dependsOn(buildLibrashaderAndroid)
 }
 
 kotlin {

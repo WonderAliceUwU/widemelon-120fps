@@ -1,3 +1,6 @@
+#include <sys/system_properties.h>
+#include <atomic>
+#include <cstdlib>
 /*
     Copyright 2016-2019 StapleButter
 
@@ -42,6 +45,32 @@ namespace melonDS
 {
 namespace Platform
 {
+// (Prototype: from system properties, read once a process. A setting for each game would do.)
+static int DebugProperty(const char* name, int fallback)
+{
+    char value[PROP_VALUE_MAX] = {};
+    return __system_property_get(name, value) > 0 ? atoi(value) : fallback;
+}
+
+u32 RequestedDisplayRefresh()
+{
+    static const u32 refresh = DebugProperty("debug.wm.refresh", 0);
+    return refresh;
+}
+
+std::atomic<u32> CurrentDisplayRefresh{1};
+
+void SetDisplayRefresh(u32 refresh)
+{
+    CurrentDisplayRefresh.store(refresh, std::memory_order_relaxed);
+}
+
+u32 RequestedARM9Speed()
+{
+    static const u32 speed = DebugProperty("debug.wm.arm9x", RequestedDisplayRefresh() == 1 ? 1 : 4);
+    return speed;
+}
+
     typedef struct
     {
         int val;

@@ -74,6 +74,10 @@ class EmulatorSurfaceView(context: Context, attrs: AttributeSet? = null) : Surfa
             listener = surfaceLifecycleListener
         }
         currentSurface?.let {
+            // Android may hold a game that asks for nothing at 60 Hz
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                it.setFrameRate(120f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
             listener?.onSurfaceCreated(this, it)
         }
     }

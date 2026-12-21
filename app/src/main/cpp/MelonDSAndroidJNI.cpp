@@ -1,3 +1,13 @@
+#include <algorithm>
+#include <atomic>
+#include <utility>
+#include <vector>
+#include "Platform.h"
+
+namespace melonDS::Platform
+{
+extern std::atomic<u32> CurrentDisplayRefresh;
+}
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -929,7 +939,8 @@ void updatePerformanceHintTarget()
     std::lock_guard<std::mutex> lock(performanceHintSessionLock);
     if (performanceHintSession == nullptr)
         return;
-    performanceHintSession->updateTargetWorkDuration(currentPerformanceHintTargetNs());
+    performanceHintSession->updateTargetWorkDuration(currentPerformanceHintTargetNs()
+        / melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed));
 }
 
 static void registrarHiloEnHints()
@@ -3216,7 +3227,8 @@ void* emulate(void*)
         std::lock_guard<std::mutex> lock(performanceHintSessionLock);
         performanceHintSession = new ThreadSafePerformanceHintSession(std::move(manager));
         performanceHintSession->createSession(gettid(), FRAME_DURATION_60FPS_NS);
-        performanceHintSession->updateTargetWorkDuration(currentPerformanceHintTargetNs());
+        performanceHintSession->updateTargetWorkDuration(currentPerformanceHintTargetNs()
+            / melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed));
         MelonDSAndroid::hookRegistrarHiloHints = registrarHiloEnHints;
         __android_log_print(ANDROID_LOG_INFO, "melonDS",
             "ADPF: sesion de hints %s (hilo de emulacion registrado)",
@@ -3322,7 +3334,8 @@ void* emulate(void*)
         double delay = currentTick - lastTick;
 
         // All times are in ms
-        double frameTimeStep = (double) nLines / ((float) targetFps * 263.0) * 1000.0;
+        double frameTimeStep = (double) nLines / ((float) targetFps * 263.0) * 1000.0
+            / melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed);
         if (frameTimeStep < 1)
             frameTimeStep = 1;
 
@@ -3408,6 +3421,35 @@ void* emulate(void*)
                 timingCpuEnd >= timingCpuStart ? timingCpuEnd - timingCpuStart : 0,
                 static_cast<uint64_t>(currentTick * 1000000.0),
                 MelonDSAndroid::vulkanUltimaEsperaColaNs.load(std::memory_order_relaxed)});
+        }
+
+        {
+            // (Prototype: the speed and how long the frames take, every 240)
+            static std::vector<double> work;
+            static double since = 0;
+            work.push_back(std::chrono::duration<double, std::milli>(frameDuration).count());
+            if (work.size() >= 240)
+            {
+                std::sort(work.begin(), work.end());
+                double sum = 0;
+                for (double w : work) sum += w;
+                __android_log_print(ANDROID_LOG_INFO, "wm120",
+                    "x%u arm9 x%u: %.1f frames/s, work %.2f ms mean, %.2f median, %.2f p95, %.2f most",
+                    melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed),
+                    melonDS::Platform::RequestedARM9Speed(),
+                    since > 0 ? work.size() * 1000.0 / (lastTick - since) : 0.0,
+                    sum / work.size(), work[work.size() / 2], work[work.size() * 95 / 100], work.back());
+                since = lastTick;
+                work.clear();
+            }
+        }
+
+        {
+            // The time there is for a frame changes with the display's refresh
+            static melonDS::u32 hinted = 1;
+            const melonDS::u32 refresh = melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed);
+            if (std::exchange(hinted, refresh) != refresh)
+                updatePerformanceHintTarget();
         }
 
         observedFrames++;

@@ -1,0 +1,15 @@
+# The core on a computer, to check games without a device:
+#   cmake -S tools/host -B build-host -G Ninja -DVULKAN_HEADERS=<NDK>/toolchains/llvm/prebuilt/<host>/sysroot/usr/include
+# (point VULKAN_HEADERS at a folder with only copies of its vulkan/ and vk_video/)
+cmake_minimum_required(VERSION 3.16)
+project(host C CXX ASM)
+set(CMAKE_BUILD_TYPE Release)
+set(CMAKE_CXX_STANDARD 17)
+foreach(o BUILD_QT_SDL ENABLE_OGLRENDERER ENABLE_JIT ENABLE_GDBSTUB ENABLE_LTO_RELEASE)
+    set(${o} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../melonDS-android-lib core)
+target_include_directories(core PUBLIC ${VULKAN_HEADERS})
+target_compile_definitions(core PUBLIC VK_NO_PROTOTYPES)
+add_executable(host host.cpp stubs.cpp)
+target_link_libraries(host PRIVATE core)
