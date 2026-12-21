@@ -26,6 +26,93 @@ void ScreenshotRenderer::init()
     initialized = true;
 }
 
+void ScreenshotRenderer::drawScreenshot(Frame* renderFrame)
+{
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_BLEND);
+    glViewport(0, 0, SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frameBuffer);
+    glUseProgram(screenshotRenderShader);
+
+    // Render the frame texture into the FBO
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, renderFrame->frameTexture);
+
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glEnableVertexAttribArray(posAttribLocation);
+    glEnableVertexAttribArray(texCoordAttribLocation);
+    glVertexAttribPointer(posAttribLocation, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+    glVertexAttribPointer(texCoordAttribLocation, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+    glUniform1i(textureUniformLocation, 0);
+
+    // Screenshots and thumbnails stay at the native 256 width, so wide frames only keep the middle
+    float uvScaleX = 1.0f;
+    if (renderFrame->width > 0 && renderFrame->height > 0)
+        uvScaleX = std::min(1.0f, (256.0f * renderFrame->height) / (386.0f * renderFrame->width));
+    glUniform1f(uvScaleXUniformLocation, uvScaleX);
+
+    glDrawArrays(GL_TRIANGLES, 0, 12);
+}
+
+void ScreenshotRenderer::dropReadback()
+{
+    if (readbackFence)
+        glDeleteSync(readbackFence);
+    readbackFence = nullptr;
+}
+
+void ScreenshotRenderer::updateInBackground(GPU* gpu, Renderer renderer, Frame* renderFrame)
+{
+    if (renderer != Renderer::OpenGl && renderer != Renderer::Compute)
+    {
+        renderScreenshot(gpu, renderer, renderFrame);
+        return;
+    }
+
+    constexpr GLsizeiptr size = SCREENSHOT_WIDTH * SCREENSHOT_HEIGHT * 4;
+    if (readbackFence)
+    {
+        const GLenum state = glClientWaitSync(readbackFence, 0, 0);
+        if (state == GL_TIMEOUT_EXPIRED)
+            return;
+        dropReadback();
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, readbackBuffer);
+        if (const void* pixels = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, size, GL_MAP_READ_BIT))
+        {
+            memcpy(screenshotBuffer, pixels, size);
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastReadback < std::chrono::milliseconds(100))
+        return;
+    lastReadback = now;
+
+    drawScreenshot(renderFrame);
+    if (!readbackBuffer)
+    {
+        glGenBuffers(1, &readbackBuffer);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, readbackBuffer);
+        glBufferData(GL_PIXEL_PACK_BUFFER, size, nullptr, GL_STREAM_READ);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, readbackBuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, frameBuffer);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glReadPixels(0, 0, SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    readbackFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+}
+
 void ScreenshotRenderer::renderScreenshot(GPU* gpu, Renderer renderer, Frame* renderFrame)
 {
     if (renderer == Renderer::Vulkan)
@@ -45,33 +132,8 @@ void ScreenshotRenderer::renderScreenshot(GPU* gpu, Renderer renderer, Frame* re
     }
     else
     {
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_STENCIL_TEST);
-        glDisable(GL_BLEND);
-        glViewport(0, 0, SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frameBuffer);
-        glUseProgram(screenshotRenderShader);
-
-        // Render the frame texture into the FBO
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, renderFrame->frameTexture);
-
-        glBindVertexArray(vao);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glEnableVertexAttribArray(posAttribLocation);
-        glEnableVertexAttribArray(texCoordAttribLocation);
-        glVertexAttribPointer(posAttribLocation, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
-        glVertexAttribPointer(texCoordAttribLocation, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
-        glUniform1i(textureUniformLocation, 0);
-
-        // Screenshots and thumbnails stay at the native 256 width, so wide frames only keep the middle
-        float uvScaleX = 1.0f;
-        if (renderFrame->width > 0 && renderFrame->height > 0)
-            uvScaleX = std::min(1.0f, (256.0f * renderFrame->height) / (386.0f * renderFrame->width));
-        glUniform1f(uvScaleXUniformLocation, uvScaleX);
-
-        glDrawArrays(GL_TRIANGLES, 0, 12);
+        dropReadback(); // (older than this one)
+        drawScreenshot(renderFrame);
 
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, frameBuffer);
@@ -268,6 +330,9 @@ void ScreenshotRenderer::cleanup()
     }
     if (!initialized)
         return;
+    dropReadback();
+    glDeleteBuffers(1, &readbackBuffer);
+    readbackBuffer = 0;
     glDeleteShader(screenshotRenderVertexShader);
     glDeleteShader(screenshotRenderFragmentShader);
     glDeleteProgram(screenshotRenderShader);

@@ -3,6 +3,8 @@
 #include <utility>
 #include <vector>
 #include "Platform.h"
+#include "GPU3D_OpenGL.h"
+namespace MelonDSAndroid { extern std::atomic<int> widescreenViewWidth; }
 
 namespace melonDS::Platform
 {
@@ -3433,12 +3435,27 @@ void* emulate(void*)
                 std::sort(work.begin(), work.end());
                 double sum = 0;
                 for (double w : work) sum += w;
-                __android_log_print(ANDROID_LOG_INFO, "wm120",
-                    "x%u arm9 x%u: %.1f frames/s, work %.2f ms mean, %.2f median, %.2f p95, %.2f most",
-                    melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed),
-                    melonDS::Platform::RequestedARM9Speed(),
-                    since > 0 ? work.size() * 1000.0 / (lastTick - since) : 0.0,
-                    sum / work.size(), work[work.size() / 2], work[work.size() * 95 / 100], work.back());
+                // (some consoles drop what apps log, so it goes to a file, one line a time)
+                static FILE* const out = []
+                {
+                    char name[128] {};
+                    if (FILE* f = fopen("/proc/self/cmdline", "r")) { fread(name, 1, sizeof(name) - 1, f); fclose(f); }
+                    return fopen(("/sdcard/Android/data/" + std::string(name) + "/files/speed.txt").c_str(), "w");
+                }();
+                if (out)
+                {
+                    fprintf(out, "%.1f s x%u arm9 x%u: %.1f frames/s, work %.2f ms mean, %.2f median, %.2f p95, %.2f most\n",
+                        lastTick / 1000,
+                        melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed),
+                        melonDS::Platform::RequestedARM9Speed(),
+                        since > 0 ? work.size() * 1000.0 / (lastTick - since) : 0.0,
+                        sum / work.size(), work[work.size() / 2], work[work.size() * 95 / 100], work.back());
+                    // (how wide the 3D view is meant to be and is: it has been seen at 4:3, stretched)
+                    if (melonDS::NDS* nds = melonDS::NDS::Current)
+                        fprintf(out, "   width asked %d, 3D %d, renderer %d\n", MelonDSAndroid::widescreenViewWidth.load(), nds->GPU.GPU3D.GetViewWidth(),
+                            MelonDSAndroid::getCurrentRenderer() == MelonDSAndroid::Renderer::OpenGl ? static_cast<melonDS::GLRenderer&>(nds->GPU.GetRenderer3D()).GetViewWidth() : 0);
+                    fflush(out);
+                }
                 since = lastTick;
                 work.clear();
             }

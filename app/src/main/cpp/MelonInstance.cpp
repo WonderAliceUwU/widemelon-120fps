@@ -1812,8 +1812,8 @@ bool MelonInstance::precompileVulkanPipelines(const VulkanSurfaceConfig& retroAr
     emitProgress(kVulkanCompileStageInitRenderer, 0);
     if (isRenderConfigurationDirty || currentRenderer != Renderer::Vulkan)
     {
-        updateRenderer();
         isRenderConfigurationDirty = false;
+        updateRenderer();
     }
 
     if (currentRenderer != Renderer::Vulkan)
@@ -2484,8 +2484,14 @@ MelonInstance::VulkanFrameTailResult MelonInstance::processFrameTail(
             clearPreparedVulkanDebugSnapshot();
         }
     }
-    else
+    else if (!softPackedSnapshotsClear)
+    {
+        // Only Vulkan fills them, and clearing them takes a while
         clearLatchedSoftPackedFrameSnapshot();
+        softPackedSnapshotsClear = true;
+    }
+    if (currentRenderer == Renderer::Vulkan)
+        softPackedSnapshotsClear = false;
     const bool hasPresentableSoftPackedFrame =
         hasLatchedSoftPackedFrame
         && lastSoftPackedFrameSnapshot.valid
@@ -2666,7 +2672,10 @@ MelonInstance::VulkanFrameTailResult MelonInstance::processFrameTail(
     {
         lastCompletedVulkanFrame = nullptr;
         lastCompletedVulkanScale = 1;
-        screenshotRenderer->renderScreenshot(&nds->GPU, currentRenderer, renderFrame);
+        if (tailInputs.shouldCaptureRewindState) // (it keeps the picture of this very frame)
+            screenshotRenderer->renderScreenshot(&nds->GPU, currentRenderer, renderFrame);
+        else
+            screenshotRenderer->updateInBackground(&nds->GPU, currentRenderer, renderFrame);
     }
 
     const int nextFrame = frame + 1;
@@ -3151,11 +3160,9 @@ u32 MelonInstance::runFrame(bool frameskipSolicitado)
     u64 ndsRunStartNs = 0;
     u64 ndsRunEndNs = 0;
 
-    if (isRenderConfigurationDirty)
-    {
+    // (cleared first, so that a change that arrives meanwhile is applied next frame)
+    if (isRenderConfigurationDirty.exchange(false))
         updateRenderer();
-        isRenderConfigurationDirty = false;
-    }
     const bool fastForwardActive = isFastForwardActive();
     const bool prioritizeCurrentPresentation = lowLatencyEnabled
         && currentRenderer == Renderer::Vulkan

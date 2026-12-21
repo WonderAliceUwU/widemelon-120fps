@@ -2,6 +2,7 @@
 #define SCREENSHOTRENDERER_H
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <GLES3/gl3.h>
@@ -34,6 +35,13 @@ private:
     bool screenshotSucceeded;
     bool stopped;
 
+    // The readback under way, if there is one
+    GLuint readbackBuffer = 0;
+    GLsync readbackFence = nullptr;
+    std::chrono::steady_clock::time_point lastReadback {};
+
+    void drawScreenshot(Frame* renderFrame);
+    void dropReadback();
     void setupFrameBuffer();
     void setupShaders();
     void setupVertexBuffers();
@@ -45,6 +53,9 @@ public:
     ScreenshotRenderer(u32* screenshotBuffer);
     void init();
     void renderScreenshot(GPU* gpu, Renderer renderer, Frame* renderFrame);
+    /// Keeps the picture for save states recent without waiting for the graphics card: it is read back
+    /// a few times a second and copied when it is ready. Call every frame.
+    void updateInBackground(GPU* gpu, Renderer renderer, Frame* renderFrame);
     u32* getScreenshot();
 
     bool takeScreenshot();

@@ -510,9 +510,10 @@ private:
         int escalaFiel = -1, escalaRender = -1, drsNivel = -1, drsEnfriamiento = -1, drsPagada = -1;
     } tailDebugKeepDark;
     std::unique_ptr<ScreenshotRenderer> screenshotRenderer;
+    bool softPackedSnapshotsClear = false;
     RewindManager rewindManager;
     Renderer currentRenderer;
-    bool isRenderConfigurationDirty;
+    std::atomic<bool> isRenderConfigurationDirty;
     bool vulkanRuntimeConfigLogged;
     bool vulkanRuntimeFailureHandled;
     int vulkanPrepareFailureCount;
