@@ -321,6 +321,8 @@ object MelonEmulator {
 
     external fun setFrameskipMode(mode: Int, manualValue: Int)
 
+    external fun setArm9Speed(speed: Int)
+
     external fun setVulkanDrsEnabled(enabled: Boolean)
 
     external fun setMuteOnFastForward(enabled: Boolean)

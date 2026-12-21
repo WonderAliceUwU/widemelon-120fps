@@ -9,6 +9,7 @@ namespace MelonDSAndroid { extern std::atomic<int> widescreenViewWidth; }
 namespace melonDS::Platform
 {
 extern std::atomic<u32> CurrentDisplayRefresh;
+extern std::atomic<u32> ARM9SpeedSetting;
 }
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -3015,6 +3016,12 @@ Java_me_magnum_melonds_MelonEmulator_setFrameLimitSpeedMultiplier(JNIEnv* env, j
 }
 
 JNIEXPORT void JNICALL
+Java_me_magnum_melonds_MelonEmulator_setArm9Speed(JNIEnv* env, jobject thiz, jint speed)
+{
+    melonDS::Platform::ARM9SpeedSetting.store(speed, std::memory_order_relaxed);
+}
+
+JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_setFrameskipMode(JNIEnv* env, jobject thiz, jint mode, jint manualValue)
 {
     frameskipMode.store(sanitizeFrameskipMode(mode), std::memory_order_release);
@@ -3447,7 +3454,7 @@ void* emulate(void*)
                     fprintf(out, "%.1f s x%u arm9 x%u: %.1f frames/s, work %.2f ms mean, %.2f median, %.2f p95, %.2f most\n",
                         lastTick / 1000,
                         melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed),
-                        melonDS::Platform::RequestedARM9Speed(),
+                        melonDS::Platform::RequestedARM9Speed(melonDS::Platform::CurrentDisplayRefresh.load(std::memory_order_relaxed)),
                         since > 0 ? work.size() * 1000.0 / (lastTick - since) : 0.0,
                         sum / work.size(), work[work.size() / 2], work[work.size() * 95 / 100], work.back());
                     // (how wide the 3D view is meant to be and is: it has been seen at 4:3, stretched)

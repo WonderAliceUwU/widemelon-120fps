@@ -48,6 +48,9 @@ are the same as without), and loads save states made with the ARM9 at another sp
 Not checked: jumps and ledges, the bicycle, surfing, emotes, long sessions, and saving. Battles,
 menus and events stay at the game's own 30.
 
+The ARM9's speed is a setting (System, "DS processor speed"): x1, x2, x4, or automatic, the default,
+which is x4 while a game is at 120 Hz and x2 otherwise. It can change while a game runs.
+
 ## Building
 
 Apply the patch in `melonDS-android-lib`, put librashader's headers and arm64 library in

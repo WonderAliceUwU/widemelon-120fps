@@ -415,6 +415,10 @@ class SharedPreferencesSettingsRepository(
         return value.coerceIn(FrameskipConfiguration.MANUAL_VALUE_MIN, FrameskipConfiguration.MANUAL_VALUE_MAX)
     }
 
+    override fun observeArm9Speed(): Flow<Int> {
+        return getOrCreatePreferenceSharedFlow("arm9_speed") { preferences.getString("arm9_speed", "0")?.toIntOrNull() ?: 0 }
+    }
+
     override fun getFrameskipConfiguration(): FrameskipConfiguration {
 
         if (isVulkanDrsActive()) {

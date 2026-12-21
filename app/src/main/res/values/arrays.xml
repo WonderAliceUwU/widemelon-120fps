@@ -152,6 +152,13 @@
         <item>0.25</item>
     </string-array>
 
+    <string-array name="arm9_speed_values">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>4</item>
+    </string-array>
+
     <string-array name="frameskip_mode_values">
         <item>off</item>
         <item>manual</item>

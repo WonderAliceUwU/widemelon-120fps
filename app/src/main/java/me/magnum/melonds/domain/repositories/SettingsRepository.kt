@@ -29,6 +29,8 @@ interface SettingsRepository {
     fun getFastForwardSpeedMultiplier(): Float
     fun getFrameLimitSpeedMultiplier(): Float
 
+    /** How many times its own clock the DS's main processor runs at: 1, 2, 4, or 0 for 4 in games at 120 Hz and 2 in others. */
+    fun observeArm9Speed(): Flow<Int>
     fun getFrameskipConfiguration(): FrameskipConfiguration
     fun observeFrameskipConfiguration(): Flow<FrameskipConfiguration>
 

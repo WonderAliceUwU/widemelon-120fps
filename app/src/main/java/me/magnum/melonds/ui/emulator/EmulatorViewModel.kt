@@ -578,6 +578,9 @@ class EmulatorViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            settingsRepository.observeArm9Speed().collectLatest(MelonEmulator::setArm9Speed)
+        }
+        viewModelScope.launch {
 
             kotlinx.coroutines.flow.combine(
                 settingsRepository.observeVulkanDrsEnabled(),

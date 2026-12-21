@@ -35,6 +35,15 @@
             android:defaultValue="true" />
 
     <ListPreference
+            android:key="arm9_speed"
+            android:title="@string/arm9_speed"
+            android:summary="@string/arm9_speed_summary"
+            app:iconSpaceReserved="false"
+            android:defaultValue="0"
+            android:entries="@array/arm9_speed_options"
+            android:entryValues="@array/arm9_speed_values" />
+
+    <ListPreference
             android:key="frameskip_mode"
             android:title="@string/frameskip_mode"
             android:summary="@string/frameskip_mode_summary"

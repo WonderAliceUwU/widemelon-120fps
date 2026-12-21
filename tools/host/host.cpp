@@ -1,6 +1,6 @@
 // Runs a game in the core without a screen, on a computer. host ROM --secs S [--save F] [--keys "t:MASKHEX:dur,..."] [--shot t1,t2,...] [--out PREFIX] [--codes codes.txt] [--watch ADDR,...] [--state-in F] [--state-out F (at the end)]
 // Times are in emulated seconds, so the same script means the same at x1 and x2.
-// Environment: REFRESH=1|2 ARM9X=1|2|4, NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
+// Environment: REFRESH=1|2 ARM9X=1|2|4 or 0 (4 at 120 Hz, else 2), NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
 #include "NDS.h"
 #include "NDSCart.h"
 #include "GPU.h"
@@ -24,7 +24,7 @@
 using namespace melonDS;
 static int Env(const char* n,int d){const char*v=getenv(n);return v?atoi(v):d;}
 namespace melonDS::Platform {
-u32 RequestedDisplayRefresh(){return Env("REFRESH",0);} static u32 Now=1; void SetDisplayRefresh(u32 r){Now=r;} u32 RequestedARM9Speed(){return Env("ARM9X",1);}
+u32 RequestedDisplayRefresh(){return Env("REFRESH",0);} static u32 Now=1; void SetDisplayRefresh(u32 r){Now=r;} u32 RequestedARM9Speed(u32 r){int x=Env("ARM9X",1);return x?x:r==2?4:2;}
 void SignalStop(StopReason r,void*){printf("STOP %d\n",(int)r);}
 std::string GetLocalFilePath(const std::string&f){return f;}
 FileHandle* OpenFile(const std::string&,FileMode){return nullptr;} FileHandle* OpenLocalFile(const std::string&,FileMode){return nullptr;}

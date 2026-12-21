@@ -65,10 +65,16 @@ void SetDisplayRefresh(u32 refresh)
     CurrentDisplayRefresh.store(refresh, std::memory_order_relaxed);
 }
 
-u32 RequestedARM9Speed()
+std::atomic<u32> ARM9SpeedSetting{0};
+
+u32 RequestedARM9Speed(u32 refresh)
 {
-    static const u32 speed = DebugProperty("debug.wm.arm9x", RequestedDisplayRefresh() == 1 ? 1 : 4);
-    return speed;
+    // (For testing: takes the place of the setting)
+    static const u32 forced = DebugProperty("debug.wm.arm9x", 0);
+    const u32 speed = forced ? forced : ARM9SpeedSetting.load(std::memory_order_relaxed);
+    if (speed == 1 || speed == 2 || speed == 4)
+        return speed;
+    return refresh == 2 ? 4 : 2;
 }
 
     typedef struct
