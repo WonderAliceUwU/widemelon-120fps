@@ -125,6 +125,11 @@ if (TARGET core)
         set(CORE_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/../tools/pgo/core.profdata")
         if (MELONDS_PGO AND ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${CORE_PROFILE}")
             message(STATUS "Core: built with its recorded profile")
+            # A new profile has to rebuild the whole core (a mix of two does not link), and the build does not
+            # see that the files depend on it: its hash goes on the command line.
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CORE_PROFILE}")
+            file(SHA1 "${CORE_PROFILE}" CORE_PROFILE_HASH)
+            target_compile_definitions(core PRIVATE "CORE_PROFILE_${CORE_PROFILE_HASH}")
             target_compile_options(core PRIVATE
                     "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-fprofile-instr-use=${CORE_PROFILE}>"
                     "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-Wno-profile-instr-out-of-date>"

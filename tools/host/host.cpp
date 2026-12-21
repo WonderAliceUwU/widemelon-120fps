@@ -1,7 +1,7 @@
 // Runs a game in the core without a screen, on a computer. host ROM --secs S [--save F] [--keys "t:MASKHEX:dur,..."] [--shot t1,t2,...] [--out PREFIX] [--codes codes.txt] [--watch ADDR,...] [--state-in F] [--state-out F (at the end)]
 // Times are in emulated seconds, so the same script means the same at x1 and x2.
 // Environment: REFRESH=1|2 ARM9X=1|2|4 or 0 (4 at 120 Hz, else 2), NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
-// Built with -DPROFILE=ON it runs the JIT and records which code runs to LLVM_PROFILE_FILE; NULL3D=1 leaves the software 3D renderer out (see tools/pgo)
+// Built with -DPROFILE=ON it runs the JIT and records which code runs to LLVM_PROFILE_FILE; NULL3D=1 leaves the software 3D renderer out, NULL3D=2 also draws the 2D as for OpenGL (see tools/pgo)
 #include "NDS.h"
 #include "NDSCart.h"
 #include "GPU.h"
@@ -56,6 +56,7 @@ static std::vector<double> Nums(const std::string&s){std::vector<double>r;std::s
 #include "GPU3D_Soft.h"
 extern "C" int __llvm_profile_write_file(void);
 struct Null3D:SoftRenderer{void RenderFrame(GPU&)override{} void VCount144(GPU&)override{} void RestartFrame(GPU&)override{}};
+struct NullGL:Renderer3D{NullGL():Renderer3D(true){} u32 line[1024]{}; void Reset(GPU&)override{} void RenderFrame(GPU&)override{} u32*GetLine(int)override{return line;}};
 #endif
 int main(int c,char**v){
  std::map<std::string,std::string> o; for(int i=2;i+1<c;i+=2)o[v[i]]=v[i+1];
@@ -67,7 +68,7 @@ int main(int c,char**v){
  auto nds=std::make_unique<NDS>(std::move(a),nullptr);
  NDSCart::NDSCartArgs ca; if(o.count("--save")){std::ifstream s(o["--save"],std::ios::binary);std::vector<u8> d((std::istreambuf_iterator<char>(s)),{});ca.SRAMLength=d.size();ca.SRAM=std::make_unique<u8[]>(d.size());memcpy(ca.SRAM.get(),d.data(),d.size());}
 #ifdef PROFILE
- if(Env("NULL3D",0))nds->SetRenderer3D(std::make_unique<Null3D>());
+ if(Env("NULL3D",0)==2)nds->SetRenderer3D(std::make_unique<NullGL>());else if(Env("NULL3D",0))nds->SetRenderer3D(std::make_unique<Null3D>());
 #endif
  nds->SetNDSCart(NDSCart::ParseROM(rom.data(),rom.size(),nullptr,std::move(ca)));
  nds->Reset(); nds->SetupDirectBoot("game.nds");  nds->Start(); nds->SkipsHaltedTime=!Env("NOSKIP",0); const bool sum=Env("SUM",0); u64 hash=1469598103934665603ull; const auto Mix=[&](const void*p,size_t n){const u32*q=(const u32*)p;for(size_t i=0;i<n/4;i++)hash=(hash^q[i])*1099511628211ull;};

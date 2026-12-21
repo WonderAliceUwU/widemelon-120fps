@@ -36,7 +36,7 @@ index 01f8300..686cc0d 100644
  }
  
 diff --git a/src/DMA.cpp b/src/DMA.cpp
-index e0d10fa..e312140 100644
+index e0d10fa..3cc0165 100644
 --- a/src/DMA.cpp
 +++ b/src/DMA.cpp
 @@ -574,7 +574,7 @@ void DMA::Run9()
@@ -48,15 +48,34 @@ index e0d10fa..e312140 100644
              burststart = false;
  
              if (lineageBatch || IsGXFIFODMA)
-@@ -620,7 +620,7 @@ void DMA::Run9()
+@@ -618,12 +618,25 @@ void DMA::Run9()
+             && NDS.GPU.BeginFaithfulDmaLineageBatch(
+                 0u, CurSrcAddr & ~3u, CurDstAddr & ~3u,
                  IterCount * 4u);
++        // From main RAM to the geometry queue, the usual way to draw: the same steps, without looking up
++        // for every word what cannot change meanwhile.
++        const u32 lastSrcAddr = CurSrcAddr + (IterCount - 1u) * 4u;
++        const bool gxfifo = IsGXFIFODMA && NDS.ConsoleType == 0 && SrcAddrInc == 1
++            && IterCount > 0 && IterCount <= 0x200000 && NDS.GPU.GPU3D.GeometryEnabled
++            && (CurSrcAddr >> 24) == 0x02 && (lastSrcAddr >> 24) == 0x02;
          while (IterCount > 0 && !Stall)
          {
 -            NDS.ARM9Timestamp += (UnitTimings9_32(burststart) << NDS.ARM9ClockShift);
-+            NDS.ARM9Timestamp += (UnitTimings9_32(burststart) << NDS.ARM9BusShift);
++            if (gxfifo && !burststart && MRAMBurstTable[MRAMBurstCount] != 0)
++                NDS.ARM9Timestamp += (u32)MRAMBurstTable[MRAMBurstCount++] << NDS.ARM9BusShift;
++            else
++                NDS.ARM9Timestamp += (UnitTimings9_32(burststart) << NDS.ARM9BusShift);
              burststart = false;
  
-             if (IsGXFIFODMA)
+-            if (IsGXFIFODMA)
++            if (gxfifo)
++            {
++                NDS.GPU.GPU3D.WriteToGXFIFO(*(u32*)&NDS.MainRAM[CurSrcAddr & ~3u & NDS.MainRAMMask]);
++            }
++            else if (IsGXFIFODMA)
+             {
+                 NDS.GPU.GPU3D.Write32(CurDstAddr, NDS.ARM9Read32(CurSrcAddr));
+             }
 diff --git a/src/DSi.cpp b/src/DSi.cpp
 index ab40046..1a00ed6 100644
 --- a/src/DSi.cpp
@@ -116,11 +135,282 @@ index 046878e..0f81577 100644
      }
  
      if (VCount == 262)
+diff --git a/src/GPU2D_Soft.cpp b/src/GPU2D_Soft.cpp
+index f89b808..1470adb 100644
+--- a/src/GPU2D_Soft.cpp
++++ b/src/GPU2D_Soft.cpp
+@@ -9608,7 +9608,7 @@ void SoftRenderer::DrawScanlineBGMode(u32 line)
+                 }
+             }
+         }
+-        if ((dispCnt & 0x1000) && NumSprites[CurUnit->Num])
++        if ((dispCnt & 0x1000) && NumSprites[CurUnit->Num] && (SpritePriorities[CurUnit->Num] & (1u << i)))
+         {
+             DoInterleaveSprites(0x40000 | (i<<16));
+         }
+@@ -9640,7 +9640,7 @@ void SoftRenderer::DrawScanlineBGMode6(u32 line)
+                 }
+             }
+         }
+-        if ((dispCnt & 0x1000) && NumSprites[CurUnit->Num])
++        if ((dispCnt & 0x1000) && NumSprites[CurUnit->Num] && (SpritePriorities[CurUnit->Num] & (1u << i)))
+         {
+             DoInterleaveSprites(0x40000 | (i<<16))
+         }
+@@ -9677,7 +9677,7 @@ void SoftRenderer::DrawScanlineBGMode7(u32 line)
+                 }
+             }
+         }
+-        if ((dispCnt & 0x1000) && NumSprites[CurUnit->Num])
++        if ((dispCnt & 0x1000) && NumSprites[CurUnit->Num] && (SpritePriorities[CurUnit->Num] & (1u << i)))
+         {
+             DoInterleaveSprites(0x40000 | (i<<16))
+         }
+@@ -9780,7 +9780,30 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+         case 7: DrawScanlineBGMode7(line); break;
+         }
+ 
+-        if (!GPU.GPU3D.IsRendererAccelerated())
++        // Without a second target there is no blending, and without a first one no brightness: the top pixel
++        // stays as it is, whatever it is.
++        const u32 blendCnt = CurUnit->BlendCnt;
++        const bool plain = !TrackFaithfulCaptureProduct && !(blendCnt & 0x3F00)
++            && (((blendCnt >> 6) & 0x3) < 2 || !(blendCnt & 0x3F));
++
++        if (plain)
++        {
++            if (GPU.GPU3D.IsRendererAccelerated())
++            {
++                const u32 evy = CurUnit->EVY << 8;
++                const u32 layer3D = CurUnit->Num == 0 ? 0x40000000 : 1; // (1: never)
++                for (int i = 0; i < 256; i++)
++                {
++                    const u32 val1 = BGOBJLine[i];
++                    const u32 val2 = BGOBJLine[256+i];
++                    const bool is3D = (val1 & 0xC0000000) == layer3D;
++                    BGOBJLine[i]     = is3D ? val2 : val1;
++                    BGOBJLine[256+i] = is3D ? val2 : 0;
++                    BGOBJLine[512+i] = is3D ? evy : 0x07000000;
++                }
++            }
++        }
++        else if (!GPU.GPU3D.IsRendererAccelerated())
+         {
+             for (int i = 0; i < 256; i++)
+             {
+@@ -10837,6 +10860,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+                                          + (((curtile & 0x0800) ? (7-(yoff&0x7)) : (yoff&0x7)) << 3);
+ 
+                 if (mosaic) lastxpos = xpos;
++                else if (*(u64*)&bgvram[pixelsaddr & bgvrammask] == 0)
++                {
++                    // nothing in this row of the tile
++                    i += 7;
++                    xoff += 8;
++                    continue;
++                }
+             }
+ 
+             // draw pixel
+@@ -10883,6 +10913,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+                                          + (((curtile & 0x0800) ? (7-(yoff&0x7)) : (yoff&0x7)) << 2);
+ 
+                 if (mosaic) lastxpos = xpos;
++                else if (*(u32*)&bgvram[pixelsaddr & bgvrammask] == 0)
++                {
++                    // nothing in this row of the tile
++                    i += 7;
++                    xoff += 8;
++                    continue;
++                }
+             }
+ 
+             // draw pixel
+@@ -11683,6 +11720,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+     }
+ 
+     NumSprites[CurUnit->Num] = 0;
++    SpritePriorities[CurUnit->Num] = 0;
+     memset(OBJLine[CurUnit->Num], 0, 256*4);
+     memset(OBJWindow[CurUnit->Num], 0, 256);
+ 
+@@ -11739,18 +11777,38 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+         64, 32, 64, 8
+     };
+ 
++    // The sprites on this line by priority, last to first: most of the 128 are off or elsewhere, and this
++    // way they are looked at once a line instead of once for each priority.
++    u8 lineSprites[4][128];
++    u32 lineSpriteCount[4] = {};
++    for (int sprnum = 127; sprnum >= 0; sprnum--)
++    {
++        const u16* attrib = &oam[sprnum*4];
++        const u32 mode = attrib[0] & 0x0300;
++        if (mode == 0x0200)
++            continue;
++
++        const u32 sizeparam = (attrib[0] >> 14) | ((attrib[1] & 0xC000) >> 12);
++        const u32 height = static_cast<u32>(spriteheight[sizeparam]) << (mode == 0x0300 ? 1 : 0);
++        if (((line - (attrib[0] & 0xFF)) & 0xFF) >= height)
++            continue;
++
++        const u32 prio = (attrib[2] >> 10) & 0x3;
++        lineSprites[prio][lineSpriteCount[prio]++] = static_cast<u8>(sprnum);
++    }
++
+     for (int bgnum = 0x0C00; bgnum >= 0x0000; bgnum -= 0x0400)
+     {
+         if (renderer2dDebugControlsActive
+             && !MelonDSAndroid::isRenderer2DDebugObjectPriorityEnabled(CurUnit->Num, static_cast<u32>(bgnum) >> 10u))
+             continue;
+ 
+-        for (int sprnum = 127; sprnum >= 0; sprnum--)
++        const u32 prio = static_cast<u32>(bgnum) >> 10u;
++        for (u32 n = 0; n < lineSpriteCount[prio]; n++)
+         {
++            const int sprnum = lineSprites[prio][n];
+             u16* attrib = &oam[sprnum*4];
+ 
+-            if ((attrib[2] & 0x0C00) != bgnum)
+-                continue;
+             if (renderer2dDebugControlsActive
+                 && !Renderer2DDebugShouldDrawObject(CurUnit->Num, static_cast<u32>(sprnum), attrib))
+                 continue;
+@@ -11795,6 +11853,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+                     faithfulObjTagAddressResolver);
+ 
+                 NumSprites[CurUnit->Num]++;
++                SpritePriorities[CurUnit->Num] |= 1u << prio;
+             }
+             else
+             {
+@@ -11819,6 +11878,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+                     faithfulObjTagAddressResolver);
+ 
+                 NumSprites[CurUnit->Num]++;
++                SpritePriorities[CurUnit->Num] |= 1u << prio;
+             }
+         }
+     }
+diff --git a/src/GPU2D_Soft.h b/src/GPU2D_Soft.h
+index 1e99b9a..7f6ab62 100644
+--- a/src/GPU2D_Soft.h
++++ b/src/GPU2D_Soft.h
+@@ -718,7 +718,7 @@ private:
+ 
+     alignas(8) u8 WindowMask[256];
+ 
+-    alignas(8) u32 OBJLine[2][256];
++    alignas(8) u32 OBJLine[2][256] {};
+     alignas(8) u8 OBJWindow[2][256];
+     std::array<ObjCaptureIdentityTag, 2 * kStructuredScreenWidth> OBJLineCaptureIdentity {};
+     std::array<bool, 2> OBJLineCaptureIdentityAvailable {};
+@@ -742,7 +742,8 @@ private:
+     u8 FaithfulUniformScanoutProbeFirstReject = 0u;
+     u32 CurrentSpriteRenderLine = kStructuredScreenHeight;
+ 
+-    u32 NumSprites[2];
++    u32 NumSprites[2] {};
++    u32 SpritePriorities[2] {}; // those of the sprites on the line, a bit each
+ 
+     u8* CurBGXMosaicTable;
+     array2d<u8, 16, 256> MosaicTable = []() constexpr
 diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
-index 302ec8b..235b776 100644
+index 302ec8b..1f5fae5 100644
 --- a/src/GPU3D.cpp
 +++ b/src/GPU3D.cpp
-@@ -2396,15 +2396,14 @@ void GPU3D::FinishWork(s32 cycles) noexcept
+@@ -27,6 +27,11 @@
+ #include "Platform.h"
+ #include "GPU3D.h"
+ 
++#ifdef __aarch64__
++#include <arm_neon.h>
++#define GPU3D_NEON
++#endif
++
+ namespace melonDS
+ {
+ using Platform::Log;
+@@ -600,8 +605,30 @@ void MatrixLoad4x3(s32* m, s32* s)
+     m[12] = s[9]; m[13] = s[10]; m[14] = s[11]; m[15] = 0x1000;
+ }
+ 
++#ifdef GPU3D_NEON
++// (s[0]*r0 + s[1]*r1 + s[2]*r2 + s[3]*r3) >> 12, with 64-bit sums
++static inline int32x4_t MatrixRow(int32x4_t s, int32x4_t r0, int32x4_t r1, int32x4_t r2, int32x4_t r3)
++{
++    int64x2_t lo = vmull_laneq_s32(vget_low_s32(r0), s, 0);
++    int64x2_t hi = vmull_high_laneq_s32(r0, s, 0);
++    lo = vmlal_laneq_s32(lo, vget_low_s32(r1), s, 1);
++    hi = vmlal_high_laneq_s32(hi, r1, s, 1);
++    lo = vmlal_laneq_s32(lo, vget_low_s32(r2), s, 2);
++    hi = vmlal_high_laneq_s32(hi, r2, s, 2);
++    lo = vmlal_laneq_s32(lo, vget_low_s32(r3), s, 3);
++    hi = vmlal_high_laneq_s32(hi, r3, s, 3);
++    return vshrn_high_n_s64(vshrn_n_s64(lo, 12), hi, 12);
++}
++#endif
++
+ void MatrixMult4x4(s32* m, s32* s)
+ {
++#ifdef GPU3D_NEON
++    // m = s*m
++    const int32x4_t r0 = vld1q_s32(m), r1 = vld1q_s32(m+4), r2 = vld1q_s32(m+8), r3 = vld1q_s32(m+12);
++    for (int i = 0; i < 16; i += 4)
++        vst1q_s32(m+i, MatrixRow(vld1q_s32(s+i), r0, r1, r2, r3));
++#else
+     s32 tmp[16];
+     memcpy(tmp, m, 16*4);
+ 
+@@ -625,6 +652,7 @@ void MatrixMult4x4(s32* m, s32* s)
+     m[13] = ((s64)s[12]*tmp[1] + (s64)s[13]*tmp[5] + (s64)s[14]*tmp[9] + (s64)s[15]*tmp[13]) >> 12;
+     m[14] = ((s64)s[12]*tmp[2] + (s64)s[13]*tmp[6] + (s64)s[14]*tmp[10] + (s64)s[15]*tmp[14]) >> 12;
+     m[15] = ((s64)s[12]*tmp[3] + (s64)s[13]*tmp[7] + (s64)s[14]*tmp[11] + (s64)s[15]*tmp[15]) >> 12;
++#endif
+ }
+ 
+ void MatrixMult4x3(s32* m, s32* s)
+@@ -935,6 +963,22 @@ int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
+     // some vertices that should get Y=-0x1000 get Y=0x1000 for some reason on hardware. it doesn't make sense.
+     // clipping seems to process the Y plane before the X plane.
+ 
++    // Most polygons are inside on every side: clipping would copy them back and forth unchanged.
++    bool inside = true;
++    for (int i = clipstart; i < nverts; i++)
++    {
++        const s32* pos = vertices[i].Position;
++        const s32 w = pos[3], neg = -pos[3];
++        inside &= !((pos[0] > w) | (pos[0] < neg) | (pos[1] > w) | (pos[1] < neg) | (pos[2] > w) | (pos[2] < neg));
++    }
++    if (inside)
++    {
++        for (int i = 0; i < nverts; i++)
++            for (s32& color : vertices[i].Color)
++                color |= 0xFFF;
++        return nverts;
++    }
++
+     // Z clipping
+     nverts = ClipAgainstPlane<2, attribs>(gpu, vertices, nverts, clipstart);
+ 
+@@ -1371,10 +1415,16 @@ void GPU3D::SubmitVertex() noexcept
+     Vertex* vertextrans = &TempVertexBuffer[VertexNumInPoly];
+ 
+     UpdateClipMatrix();
++#ifdef GPU3D_NEON
++    const s32 vertex32[4] = {CurVertex[0], CurVertex[1], CurVertex[2], 0x1000};
++    vst1q_s32(vertextrans->Position, MatrixRow(vld1q_s32(vertex32),
++        vld1q_s32(ClipMatrix), vld1q_s32(ClipMatrix+4), vld1q_s32(ClipMatrix+8), vld1q_s32(ClipMatrix+12)));
++#else
+     vertextrans->Position[0] = (vertex[0]*ClipMatrix[0] + vertex[1]*ClipMatrix[4] + vertex[2]*ClipMatrix[8] + vertex[3]*ClipMatrix[12]) >> 12;
+     vertextrans->Position[1] = (vertex[0]*ClipMatrix[1] + vertex[1]*ClipMatrix[5] + vertex[2]*ClipMatrix[9] + vertex[3]*ClipMatrix[13]) >> 12;
+     vertextrans->Position[2] = (vertex[0]*ClipMatrix[2] + vertex[1]*ClipMatrix[6] + vertex[2]*ClipMatrix[10] + vertex[3]*ClipMatrix[14]) >> 12;
+     vertextrans->Position[3] = (vertex[0]*ClipMatrix[3] + vertex[1]*ClipMatrix[7] + vertex[2]*ClipMatrix[11] + vertex[3]*ClipMatrix[15]) >> 12;
++#endif
+ 
+     if (ViewWidth != WideMelon::NativeWidth)
+         vertextrans->Position[0] = WideMelon::ProjectX(vertextrans->Position[0], ViewWidth);
+@@ -2396,15 +2446,14 @@ void GPU3D::FinishWork(s32 cycles) noexcept
  
  void GPU3D::Run() noexcept
  {
@@ -138,6 +428,15 @@ index 302ec8b..235b776 100644
      Timestamp = NDS.ARM9Timestamp >> NDS.ARM9ClockShift;
  
      if (CycleCount <= 0)
+@@ -2439,7 +2488,7 @@ void GPU3D::CheckFIFOIRQ() noexcept
+     }
+ 
+     if (irq) NDS.SetIRQ(0, IRQ_GXFIFO);
+-    else     NDS.ClearIRQ(0, IRQ_GXFIFO);
++    else if (NDS.IF[0] & (1 << IRQ_GXFIFO)) NDS.ClearIRQ(0, IRQ_GXFIFO); // (this runs for every command)
+ }
+ 
+ void GPU3D::CheckFIFODMA() noexcept
 diff --git a/src/GPU3D.h b/src/GPU3D.h
 index bc89864..8a9424f 100644
 --- a/src/GPU3D.h

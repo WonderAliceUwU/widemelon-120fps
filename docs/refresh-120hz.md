@@ -90,13 +90,31 @@ build does.
 The ARM9 at x4 costs the same as at x2 in this game (measured on a computer): the time both CPUs wait is
 skipped. At x1 the game only makes 59 steps a second.
 
+### Second round: less work for the same picture
+
+- **2D layers:** the 128 sprites are looked at once a line instead of four times; tiles with nothing in a
+  row are skipped, and so are sprite passes with no sprite of that priority; lines with no blending or
+  brightness skip that step.
+- **Geometry engine:** see below.
+- **Profile** recorded again from nine scenes of eight games, with the 2D path that OpenGL uses.
+
+On a computer (M-series Mac, JIT, no 3D drawing, 2D as for OpenGL, best of four, with other work running),
+against the build before it: Web of Shadows -14 %, Sonic Chronicles -14 %, SoulSilver -20 %, Sonic Rush -22 %,
+and in games not in the profile, Friend or Foe -33 % and Pokemon Black -20 %. Pictures and sound are the same
+in six scenes of four games, with the software renderer and with the 2D path for OpenGL.
+
+On a Retroid Pocket Duo (its own build, OpenGL, normal mode, standing still in Web of Shadows) the counter
+went from about 100 to 120. The emulator thread is still at 98 % of its core there, so there is little to
+spare for heavier scenes; the graphics card is at 22 %.
+
 ### What could make it faster
 
-Not done. To hold 120 in the normal mode the thread needs about 25 % less work. On a computer, without
+Not done. The normal mode reaches 120 standing still, with next to nothing to spare. On a computer, without
 the 3D drawing, its time goes mostly to the geometry engine and its command queue, then the 2D layers.
 
-1. **Geometry engine.** The largest part: fewer steps for each command of the queue, and vertex and
-   clipping maths on NEON. The checksum of `tools/host` (`SUM=1`) shows if anything changes.
+1. **Geometry engine.** Still the largest part. Done so far: matrices on NEON, a short way for polygons that
+   are all inside the view, and for DMA from main memory to the command queue. That gave 3-6 % in Web of
+   Shadows and nothing in Sonic Chronicles; what is left is spread thin.
 2. **2D layers on another core.** The two screens' lines are drawn on the emulator thread. The hard part
    is games that change registers or video memory in the middle of a picture. Same check.
 3. **Profile from the device.** The current one is from a computer, so it knows nothing of the OpenGL

@@ -24,8 +24,10 @@ no harm, it only helps less):
 
     cmake -S tools/host -B build/host-profile -G Ninja -DVULKAN_HEADERS=<see tools/host/CMakeLists.txt> -DPROFILE=ON
     ninja -C build/host-profile
-    NULL3D=1 ARM9X=0 LLVM_PROFILE_FILE=build/a.profraw build/host-profile/host GAME.nds --secs 12 --keys ...
+    NULL3D=2 ARM9X=0 LLVM_PROFILE_FILE=build/a.profraw build/host-profile/host GAME.nds --secs 12 --keys ...
     python3 tools/pgo/make_profile.py <NDK> tools/pgo/core.profdata build/*.profraw
 
 The current one is from Web of Shadows (120 Hz tutorial, and 4 s with the software 3D renderer), Sonic
-Chronicles (120 Hz field), Sonic Rush and Pokemon SoulSilver (60 Hz, from the start).
+Chronicles (120 Hz field), and from the start at 60 Hz: Sonic Rush, Pokemon SoulSilver, Platinum and White 2,
+Bakugan Battle Brawlers and Spider-Man 3. `NULL3D=2` draws the 2D as for OpenGL, which the app uses. The table
+above is from the first profile; for the current one see `docs/refresh-120hz.md`.
