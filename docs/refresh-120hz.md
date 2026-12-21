@@ -3,7 +3,7 @@
 A DS refreshes 60 times a second and no patch can make a game draw more often. This prototype lets the
 emulated display refresh at 120 Hz while a patched game asks for it. No frames are generated.
 
-**State (2026-12-21): checked on a computer only.** The Android app builds, but it has not been run or
+**State (2026-12-21): checked on a computer and a Retroid Pocket Duo.** The Android app builds, but it has not been run or
 measured on a device yet, so whether one keeps up with 120 is not known.
 
 ## How it works
@@ -35,6 +35,15 @@ Walking in the Pokemon Center, on a computer (`tools/host`):
 
 Outdoors (Vermilion City) the route is the same as the original's too. With the ARM9 at x2 the steps do
 not fit, and the patch's load check goes back to 30 most of the time.
+
+On a Retroid Pocket Duo in its high performance mode: 120.0 frames a second walking indoors and
+outdoors, about 7.1 ms of work a frame of the 8.33 there are (95 % under 8.8, so the margin is thin).
+Walking speed is the original's. In its limited mode it reached 80 before the last improvements; not
+measured since.
+
+The core patch also has fixes from WatermelonDS (64-bit square roots, VRAM status, a sound buffer leak,
+the 12-bit microphone), skips the time both CPUs wait (after Dusknight4's WideMelon; pictures and sound
+are the same as without), and loads save states made with the ARM9 at another speed.
 
 Not checked: jumps and ledges, the bicycle, surfing, emotes, long sessions, and saving. Battles,
 menus and events stay at the game's own 30.

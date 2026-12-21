@@ -1,11 +1,12 @@
-// Runs a game in the core without a screen, on a computer. host ROM --secs S [--save F] [--keys "t:MASKHEX:dur,..."] [--shot t1,t2,...] [--out PREFIX] [--codes codes.txt] [--watch ADDR,...]
+// Runs a game in the core without a screen, on a computer. host ROM --secs S [--save F] [--keys "t:MASKHEX:dur,..."] [--shot t1,t2,...] [--out PREFIX] [--codes codes.txt] [--watch ADDR,...] [--state-in F] [--state-out F (at the end)]
 // Times are in emulated seconds, so the same script means the same at x1 and x2.
-// Environment: REFRESH=1|2 ARM9X=1|2
+// Environment: REFRESH=1|2 ARM9X=1|2|4, NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
 #include "NDS.h"
 #include "NDSCart.h"
 #include "GPU.h"
 #include "SPU.h"
 #include "Args.h"
+#include "Savestate.h"
 #include "Platform.h"
 #include "ARCodeFile.h"
 #include <cstdarg>
@@ -56,8 +57,9 @@ int main(int c,char**v){
  NDSArgs a; a.JIT=std::nullopt; auto nds=std::make_unique<NDS>(std::move(a),nullptr);
  NDSCart::NDSCartArgs ca; if(o.count("--save")){std::ifstream s(o["--save"],std::ios::binary);std::vector<u8> d((std::istreambuf_iterator<char>(s)),{});ca.SRAMLength=d.size();ca.SRAM=std::make_unique<u8[]>(d.size());memcpy(ca.SRAM.get(),d.data(),d.size());}
  nds->SetNDSCart(NDSCart::ParseROM(rom.data(),rom.size(),nullptr,std::move(ca)));
- nds->Reset(); nds->SetupDirectBoot("game.nds"); nds->Start();
+ nds->Reset(); nds->SetupDirectBoot("game.nds");  nds->Start(); nds->SkipsHaltedTime=!Env("NOSKIP",0); const bool sum=Env("SUM",0); u64 hash=1469598103934665603ull; const auto Mix=[&](const void*p,size_t n){const u32*q=(const u32*)p;for(size_t i=0;i<n/4;i++)hash=(hash^q[i])*1099511628211ull;};
  if(o.count("--codes")){std::ifstream q(o["--codes"]);std::string l;ARCode code{};code.Enabled=true;while(getline(q,l)){u32 x,y;if(l.empty()||l[0]=='#'||sscanf(l.c_str(),"%x %x",&x,&y)!=2)continue;code.Code.push_back(x);code.Code.push_back(y);}nds->AREngine.Cheats.push_back(code);}
+ if(o.count("--state-in")){std::ifstream q(o["--state-in"],std::ios::binary);std::vector<u8> d((std::istreambuf_iterator<char>(q)),{});Savestate st(d.data(),(u32)d.size(),false);printf("state in: %d\n",(int)nds->DoSavestate(&st));}
  double R=Env("REFRESH",0),secs=atof(o["--secs"].c_str()); auto shots=Nums(o["--shot"]); size_t si=0,di=0; auto dumps=Nums(o["--dump"]);
  struct K{double t;u32 m;double d;}; std::vector<K> ks; {std::stringstream q(o["--keys"]);std::string x;while(getline(q,x,',')){K k;sscanf(x.c_str(),"%lf:%x:%lf",&k.t,&k.m,&k.d);ks.push_back(k);}}
  std::vector<u32> w;{std::stringstream q(o["--watch"]);std::string x;while(getline(q,x,','))w.push_back(strtoul(x.c_str(),0,16));}
@@ -66,14 +68,15 @@ int main(int c,char**v){
  double rep=atof(getenv("REP")?getenv("REP"):"5"),nextrep=rep,clock_=0; long fast=0,fr0=0,fa0=0;
  for(;;){ double t=clock_;if(t>=secs)break; u32 m=0xFFF; bool touch=false; for(auto&k:ks)if(t>=k.t&&t<k.t+k.d){ if(k.m&0x80000000u){nds->TouchScreen((k.m>>8)&0xFF,k.m&0xFF);touch=true;} else m&=~k.m; }
   if(!touch)nds->ReleaseScreen(); nds->SetKeyMask(m); nds->RunFrame(); frames++; clock_+=1/(59.8260982880808*Platform::Now); if(Platform::Now==2)fast++; lag=nds->NumLagFrames;
-  s16 b[8192]; int n; while((n=nds->SPU.ReadOutput(b,4096))>0){samples+=n; if(wav)fwrite(b,4,n,wav);}
+  s16 b[8192]; int n; while((n=nds->SPU.ReadOutput(b,4096))>0){samples+=n; if(sum)Mix(b,4*n); if(wav)fwrite(b,4,n,wav);}
   int fb=nds->GPU.FrontBuffer; auto*A=nds->GPU.Framebuffer[fb][0].get(),*B=nds->GPU.Framebuffer[fb][1].get();
-  bool eq=!memcmp(prev.data(),A,256*192*4)&&!memcmp(prev.data()+256*192,B,256*192*4); same+=eq; wsame+=eq; wn++; memcpy(prev.data(),A,256*192*4);memcpy(prev.data()+256*192,B,256*192*4);
+  bool eq=!memcmp(prev.data(),A,256*192*4)&&!memcmp(prev.data()+256*192,B,256*192*4); same+=eq; wsame+=eq; wn++; if(sum){Mix(A,256*192*4);Mix(B,256*192*4);if(frames%600==0)printf("S %ld %016llx\n",frames,(unsigned long long)hash);} memcpy(prev.data(),A,256*192*4);memcpy(prev.data()+256*192,B,256*192*4);
   for(auto x:w)printf("W %.4f %08X %d\n",t,x,(int)nds->ARM9Read32(x));
   for(;di<dumps.size()&&t>=dumps[di];di++){char p[300];snprintf(p,300,"%s_%05.1f.ram",o["--out"].c_str(),dumps[di]);FILE*g=fopen(p,"wb");fwrite(nds->MainRAM,1,0x400000,g);fclose(g);}
   if(si<shots.size()&&t>=shots[si]){char p[300];snprintf(p,300,"%s_%05.1f.ppm",o["--out"].c_str(),shots[si]);FILE*g=fopen(p,"wb");fprintf(g,"P6 256 384 255\n");for(u32 x:prev){u8 q[3]={u8(x>>16),u8(x>>8),u8(x)};fwrite(q,3,1,g);}fclose(g);si++;}
   if(clock_>=nextrep){printf("t %5.2f  images %.1f a second, that change %.1f, at 120 Hz %.0f%%\n",nextrep,(frames-fr0)/rep,(wn-wsame)/rep,100.0*(fast-fa0)/(frames-fr0));wsame=wn=0;nextrep+=rep;fr0=frames;fa0=fast;}
  }
+ if(o.count("--state-out")){Savestate st;nds->DoSavestate(&st);st.Finish();FILE*g=fopen(o["--state-out"].c_str(),"wb");fwrite(st.Buffer(),1,st.Length(),g);fclose(g);}
  double el=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
  printf("refresh x%g arm9 x%d: %ld frames for %.1f s of console time, %.3f s by its clock; sound %ld samples (%.1f a second); no-input frames %ld; took %.1f s\n",R,Env("ARM9X",1),frames,secs,(double)nds->GetSysClockCycles(0)/33513982.0,samples,samples/secs,lag,el);
  fflush(stdout); _exit(0); }
