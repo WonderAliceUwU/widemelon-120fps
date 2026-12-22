@@ -228,6 +228,32 @@ index 3db5e3e..df0b418 100644
  };
  }
  
+diff --git a/src/GPU2D.cpp b/src/GPU2D.cpp
+index 3dccbad..4c26a4e 100644
+--- a/src/GPU2D.cpp
++++ b/src/GPU2D.cpp
+@@ -702,6 +702,21 @@ void Unit::CalculateWindowMask(u32 line, u8* windowMask, const u8* objWindow)
+ 
+             if (Win0Active == 0x3) windowMask[i] = WinCnt[0];
+         }
++
++        // Some games hide the outermost pixels of the 3D picture with a window
++        // (Ultimate Spider-Man). In widescreen that would be a black frame in the
++        // middle of the picture, so there only the 3D shows. The first line goes by
++        // the coordinates: the window is already open there (line 257 counts as 1),
++        // and the game covers it with black sprites instead.
++        if (Num == 0 && GPU.GPU3D.GetViewWidth() != 256
++            && (DispCnt & 0xE108) == 0x2108
++            && (WinCnt[0] & 0x01) && !(WinCnt[2] & 0x1F)
++            && x1 <= 2 && x2 >= 253 && Win0Coords[2] <= 2 && Win0Coords[3] >= 189)
++        {
++            const bool hidden = line < Win0Coords[2] || line >= Win0Coords[3];
++            for (int i = 0; i < 256; i++)
++                if (hidden || !(windowMask[i] & 0x1F)) windowMask[i] = WinCnt[0] & 0x21;
++        }
+     }
+ }
+ 
 diff --git a/src/GPU2D.h b/src/GPU2D.h
 index 2dd0edf..abe268a 100644
 --- a/src/GPU2D.h
@@ -1175,10 +1201,42 @@ index 656b85b..1d1201e 100644
      GLuint PixelbufferID {};
  
 diff --git a/src/GPU_OpenGL.cpp b/src/GPU_OpenGL.cpp
-index 80bf55b..c9a0c7d 100644
+index 80bf55b..3055dbc 100644
 --- a/src/GPU_OpenGL.cpp
 +++ b/src/GPU_OpenGL.cpp
-@@ -276,8 +276,8 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+@@ -56,6 +56,7 @@ GLCompositor::GLCompositor(GLuint compShader) noexcept : CompShader(compShader)
+     WideOffsetLoc = glGetUniformLocation(CompShader, "uWideOffset");
+     WideSceneLoc = glGetUniformLocation(CompShader, "uWideScene");
+     WideBrightnessLoc = glGetUniformLocation(CompShader, "uWideBrightness");
++    WideHudLoc = glGetUniformLocation(CompShader, "uWideHud");
+ 
+     glUseProgram(CompShader);
+     GLuint screenTextureUniform = glGetUniformLocation(CompShader, "ScreenTex");
+@@ -149,6 +150,7 @@ GLCompositor::GLCompositor(GLCompositor&& other) noexcept :
+     WideOffsetLoc(other.WideOffsetLoc),
+     WideSceneLoc(other.WideSceneLoc),
+     WideBrightnessLoc(other.WideBrightnessLoc),
++    WideHudLoc(other.WideHudLoc),
+     CompVertices(other.CompVertices),
+     CompShader(other.CompShader),
+     CompVertexBufferID(other.CompVertexBufferID),
+@@ -178,6 +180,7 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+         WideOffsetLoc = other.WideOffsetLoc;
+         WideSceneLoc = other.WideSceneLoc;
+         WideBrightnessLoc = other.WideBrightnessLoc;
++        WideHudLoc = other.WideHudLoc;
+         CompVertices = other.CompVertices;
+ 
+         // Clean up these resources before overwriting them
+@@ -225,6 +228,7 @@ void GLCompositor::SetRenderSettings(int scale, int viewWidth) noexcept
+     ViewWidth = viewWidth;
+     ScreenW = viewWidth * scale;
+     ScreenH = (384+2) * scale;
++    KeptSides = MaxKeptSides; // (the last picture has another size)
+ 
+     for (int i = 0; i < 2; i++)
+     {
+@@ -276,8 +280,8 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
  
      // Same rule as desktop WideMelon: only widen frames where engine A shows
      // 3D on BG0 on the top screen. Everything else gets black wings.
@@ -1189,6 +1247,175 @@ index 80bf55b..c9a0c7d 100644
      const bool wideScene = ViewWidth != 256
          && engineAOnTop
          && unitA.Enabled
+@@ -294,20 +298,59 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, CompScreenInputTex);
+ 
++    if (wideScene) HudMoved = false;
++    if (HudPictures < 100) HudPictures++;
+     if (gpu.Framebuffer[backbuf][0] && gpu.Framebuffer[backbuf][1])
+     {
++        // The shader reads where each pixel goes from two free bits.
++        if (wideScene && WideMelon::HudAtSides.load(std::memory_order_relaxed))
++        {
++            static_assert(WideMelon::HudFinder::Width == 256);
++            u32* lines = gpu.Framebuffer[backbuf][0].get();
++            u8 sides[256 * 192];
++            HudMoved = Hud.Find(lines, sides, HudPictures);
++            HudPictures = 0;
++            for (int y = 0; HudMoved && y < 192; y++)
++            {
++                u32* kind = lines + y * WideMelon::HudFinder::Stride + 512;
++                for (int x = 0; x < 256; x++)
++                    kind[x] = (kind[x] & ~0x30000000u) | ((u32)sides[y * 256 + x] << 28);
++            }
++        }
+         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256*3 + 1, 192, GL_RGBA_INTEGER,
+                         GL_UNSIGNED_BYTE, gpu.Framebuffer[backbuf][0].get());
+         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 192, 256*3 + 1, 192, GL_RGBA_INTEGER,
+                         GL_UNSIGNED_BYTE, gpu.Framebuffer[backbuf][1].get());
+     }
+ 
++    glUniform1i(WideHudLoc, wideScene && HudMoved ? 1 : 0);
++
+     glActiveTexture(GL_TEXTURE1);
+     renderer.SetupAccelFrame();
+ 
+     glBindBuffer(GL_ARRAY_BUFFER, CompVertexBufferID);
+     glBindVertexArray(CompVertexArrayID);
+     glDrawArrays(GL_TRIANGLES, 0, 4*3);
++
++    // Games with 3D on both screens draw them in turns: on the other frames the
++    // top one shows a capture of its last picture, only 256 wide. Black sides on
++    // those would flicker, so they keep the sides of that same picture. If its HUD
++    // went to the sides they keep all of it: the capture has the HUD in the middle.
++    if (wideScene)
++        KeptSides = 0;
++    else if (ViewWidth != 256 && !engineAOnTop && KeptSides < MaxKeptSides)
++    {
++        KeptSides++;
++        const int side = (ViewWidth - 256) / 2 * Scale, height = 192 * Scale;
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, CompScreenOutputFB[backbuf ^ 1]);
++        if (HudMoved)
++            glBlitFramebuffer(0, 0, ScreenW, height, 0, 0, ScreenW, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++        else for (int x : {0, ScreenW - side})
++            glBlitFramebuffer(x, 0, x + side, height, x, 0, x + side, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
++    }
++    else
++        KeptSides = MaxKeptSides;
+ }
+ 
+ void GLCompositor::SetOutputTexture(int buf, GLuint texture)
+diff --git a/src/GPU_OpenGL.h b/src/GPU_OpenGL.h
+index d822f56..99f586b 100644
+--- a/src/GPU_OpenGL.h
++++ b/src/GPU_OpenGL.h
+@@ -21,6 +21,8 @@
+ #include "OpenGLSupport.h"
+ 
+ #include <array>
++#include "WideHud.h"
++#include "WideMelon.h"
+ #include <optional>
+ 
+ namespace melonDS
+@@ -53,6 +55,8 @@ private:
+     int Scale = 0;
+     int ViewWidth = 256;
+     int ScreenH = 0, ScreenW = 0;
++    static constexpr int MaxKeptSides = 4;
++    int KeptSides = MaxKeptSides; // frames in a row with the sides of the last wide picture
+ 
+     GLuint CompShader {};
+     GLuint CompScaleLoc = 0;
+@@ -60,6 +64,11 @@ private:
+     GLint WideOffsetLoc = -1;
+     GLint WideSceneLoc = -1;
+     GLint WideBrightnessLoc = -1;
++    GLint WideHudLoc = -1;
++
++    WideMelon::HudFinder Hud;
++    bool HudMoved = false; // in the last wide picture
++    int HudPictures = 0;   // since that one
+ 
+     GLuint CompVertexBufferID = 0;
+     GLuint CompVertexArrayID = 0;
+diff --git a/src/GPU_OpenGL_shaders.h b/src/GPU_OpenGL_shaders.h
+index d37f582..757b701 100644
+--- a/src/GPU_OpenGL_shaders.h
++++ b/src/GPU_OpenGL_shaders.h
+@@ -55,6 +55,7 @@ uniform uint u3DScale;
+ uniform int uWideOffset;
+ uniform int uWideScene;
+ uniform ivec2 uWideBrightness;
++uniform int uWideHud;
+ 
+ uniform usampler2D ScreenTex;
+ uniform sampler2D _3DTex;
+@@ -73,12 +74,39 @@ ivec4 Fetch3D(float xpos, float ypos)
+     return ivec4(texelFetch(_3DTex, coord, 0).bgra * vec4(63,63,63,31));
+ }
+ 
++// Where a pixel of the 2D picture goes: 0 stays, 1 to the left side, 2 to the right.
++int HudSide(float x, float y)
++{
++    return (int(texelFetch(ScreenTex, ivec2(int(floor(x)) + 512, int(y)), 0).a) >> 4) & 0x3;
++}
++
+ void main()
+ {
+-    if (fTexcoord.x < 0.0 || fTexcoord.x >= 256.0)
++    // Which pixel of the 2D picture is shown here, if any
++    float flatx = fTexcoord.x;
++    bool scenery = flatx < 0.0 || flatx >= 256.0;
++    if (uWideHud != 0 && fTexcoord.y < 192.0)
++    {
++        float toleft = fTexcoord.x + float(uWideOffset);
++        float toright = fTexcoord.x - float(uWideOffset);
++        if (toleft >= 0.0 && toleft < 256.0 && HudSide(toleft, fTexcoord.y) == 1)
++        {
++            flatx = toleft;
++            scenery = false;
++        }
++        else if (toright >= 0.0 && toright < 256.0 && HudSide(toright, fTexcoord.y) == 2)
++        {
++            flatx = toright;
++            scenery = false;
++        }
++        else if (!scenery && HudSide(flatx, fTexcoord.y) != 0)
++            scenery = true; // the HUD was here
++    }
++
++    if (scenery)
+     {
+         // Wings only exist for the 3D layer of the top screen. The 2D layers
+-        // stay native, so the HUD keeps its original place in the middle.
++        // stay native.
+         ivec4 wing = ivec4(0);
+         if (uWideScene != 0 && fTexcoord.y < 192.0)
+         {
+@@ -107,7 +135,8 @@ void main()
+         return;
+     }
+ 
+-    ivec4 pixel = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord), 0));
++    ivec2 flatpos = ivec2(vec2(flatx, fTexcoord.y));
++    ivec4 pixel = ivec4(texelFetch(ScreenTex, flatpos, 0));
+ 
+     ivec4 mbright = ivec4(texelFetch(ScreenTex, ivec2(256*3, int(fTexcoord.y)), 0));
+     int dispmode = mbright.b & 0x3;
+@@ -119,8 +148,8 @@ void main()
+     if (dispmode == 1)
+     {
+         ivec4 val1 = pixel;
+-        ivec4 val2 = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord) + ivec2(256,0), 0));
+-        ivec4 val3 = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord) + ivec2(512,0), 0));
++        ivec4 val2 = ivec4(texelFetch(ScreenTex, flatpos + ivec2(256,0), 0));
++        ivec4 val3 = ivec4(texelFetch(ScreenTex, flatpos + ivec2(512,0), 0));
+ 
+         int compmode = val3.a & 0xF;
+         int eva, evb, evy;
 diff --git a/src/NDS.cpp b/src/NDS.cpp
 index 11be45f..e582a91 100644
 --- a/src/NDS.cpp
@@ -1468,10 +1695,22 @@ index 29f8421..387776c 100644
                  // make it unsigned 12-bit
                  sample ^= 0x8000;
 diff --git a/src/SPU.cpp b/src/SPU.cpp
-index 1890e87..623066b 100644
+index 1890e87..e6597a0 100644
 --- a/src/SPU.cpp
 +++ b/src/SPU.cpp
-@@ -506,6 +506,7 @@ SPU::~SPU()
+@@ -92,7 +92,11 @@ struct SPU::OutputTempoState
+     static constexpr int SequenceMs = 20;
+     static constexpr int SeekWindowMs = 4;
+     static constexpr int OverlapMs = 4;
++    static constexpr double LowQueue = 0.75; // of the level aimed at: under it the sound is stretched
++    static constexpr double SlowestTempo = 0.5;
++    static constexpr double TempoStep = 0.25; // of the way to the new tempo, each 4 ms
+     soundtouch::SoundTouch stream;
++    double tempo = 1.0;
+ 
+     explicit OutputTempoState(double sampleRate)
+     {
+@@ -506,6 +510,7 @@ SPU::~SPU()
      };
      destroyNodes(std::move(OutputSpillActive));
      destroyNodes(std::move(OutputSpillFree));
@@ -1479,6 +1718,281 @@ index 1890e87..623066b 100644
      Platform::Mutex_Free(AudioLock);
      AudioLock = nullptr;
      blip_delete(BlipLeft);
+@@ -1445,7 +1450,19 @@ void SPU::BufferAudio()
+         float pcm[blip_max_frame * 2];
+         for (int i = 0; i < avail * 2; ++i)
+             pcm[i] = static_cast<float>(temp[i]) / 32768.0f;
+-        OutputTempo->stream.setTempo(static_cast<float>(sourceAppliedSkew));
++        // The game can run a bit slower than the display for seconds, and the speed
++        // control never goes under 1: the queue would run dry again and again. When
++        // the queue is low the sound is stretched instead, more the lower it is.
++        Platform::Mutex_Lock(AudioLock);
++        const double level = static_cast<double>(OutputLogicalLevelLocked());
++        Platform::Mutex_Unlock(AudioLock);
++        const double enough = OutputTempoState::LowQueue * GetOutputAdaptiveGeometry(
++            OutputBufferSize, OutputControlCapacity.load(std::memory_order_acquire)).target;
++        const double stretch = std::max(OutputTempoState::SlowestTempo,
++            std::min(1.0, level / enough));
++        OutputTempo->tempo += (stretch - OutputTempo->tempo) * OutputTempoState::TempoStep;
++        OutputTempo->stream.setTempo(static_cast<float>(
++            sourceAppliedSkew * OutputTempo->tempo));
+         OutputTempo->stream.putSamples(pcm, static_cast<u32>(avail));
+         avail = static_cast<int>(OutputTempo->stream.receiveSamples(
+             pcm, blip_max_frame));
+diff --git a/src/WideHud.h b/src/WideHud.h
+new file mode 100644
+index 0000000..e665bfc
+--- /dev/null
++++ b/src/WideHud.h
+@@ -0,0 +1,226 @@
++// Finds the HUD in the 2D picture, for widescreen.
++// Copyright (C) 2026 WideMelon contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++namespace WideMelon
++{
++
++// Finds what the game draws in 2D next to one side of the screen (life bars,
++// scores, icons), so that in widescreen it can go to the side of the wide
++// picture. It looks at the finished 2D picture, not at sprites or backgrounds, so
++// it knows nothing about any game. What crosses the screen (dialogs) or is in the
++// middle stays, and so does everything when the scenery is 2D too: that one ends
++// where the original picture does.
++class HudFinder
++{
++public:
++    static constexpr int Width = 256, Height = 192, Stride = Width * 3 + 1;
++    enum : uint8_t { Stay = 0, Left = 1, Right = 2 };
++
++    void Reset() noexcept { Known.clear(); Places.clear(); }
++
++    // lines: the top screen as the 2D renderer leaves it for the compositor.
++    // sides: where each pixel goes. Tells if any of them moves.
++    // pictures: shown since the last one looked at, counting this one.
++    bool Find(const uint32_t* lines, uint8_t* sides, int pictures = 1)
++    {
++        Passed = std::clamp(pictures, 1, 4);
++        memset(sides, Stay, Width * Height);
++        if (FlatScenery(lines))
++        {
++            Known.clear();
++            return false;
++        }
++        FindRuns(lines);
++        Join();
++
++        std::vector<Piece> now;
++        bool any = false;
++        for (size_t i = 0; i < Runs.size(); i++)
++        {
++            if (Root((int)i) != (int)i) continue;
++            Piece piece = Boxes[i];
++            Decide(piece);
++            Boxes[i] = piece;
++            any |= piece.Side != Stay;
++            now.push_back(piece);
++        }
++        Known.swap(now);
++
++        if (any)
++        {
++            for (size_t i = 0; i < Runs.size(); i++)
++            {
++                const Piece& piece = Boxes[Root((int)i)];
++                if (piece.Side == Stay || Runs[i].Y < piece.Top || Runs[i].Y > piece.Bottom) continue;
++                const int from = std::max(Runs[i].X0, piece.From), to = std::min(Runs[i].X1, piece.To);
++                if (from <= to) memset(sides + Runs[i].Y * Width + from, piece.Side, to - from + 1);
++            }
++        }
++        return any;
++    }
++
++    struct Piece
++    {
++        int X0, Y0, X1, Y1;
++        int Age = 0;          // pictures it has been in the same place
++        int SameSize = 0;     // and with the same size
++        int From = 0, Top = 0, To = Width - 1, Bottom = Height - 1; // only this part moves
++        uint8_t Side = Stay;
++    };
++    const std::vector<Piece>& Pieces() const noexcept { return Known; }
++
++private:
++    static constexpr int GapX = 8, GapY = 4; // pixels between parts of one piece
++    static constexpr int Near = 14;          // from the side it belongs to
++    static constexpr int Far = 56;           // from the other side, at least
++    static constexpr int Settled = 100;      // pictures without moving (comic words last less)
++    static constexpr int Margin = 2;         // a place may be this much bigger
++    static constexpr int Small = 20;         // marks on the scenery are smaller
++
++    struct Run { int Y, X0, X1; };
++
++    std::vector<Run> Runs;
++    std::vector<int> Parent;
++    std::vector<Piece> Boxes, Known;
++    std::vector<Piece> Places;               // where the HUD has been seen already
++    std::array<int, Height + 1> RowStart {};
++    int Passed = 1;
++
++    int Root(int i) noexcept
++    {
++        while (Parent[i] != i) i = Parent[i] = Parent[Parent[i]];
++        return i;
++    }
++
++    // Behind the 3D there is a 2D picture, instead of one colour, down both sides.
++    static bool FlatScenery(const uint32_t* lines) noexcept
++    {
++        int changes[2] {};
++        for (int side = 0; side < 2; side++)
++        {
++            const uint32_t* below = lines + Width + (side ? Width - 1 : 0);
++            uint32_t last = below[0] & 0x3F3F3F;
++            for (int y = 1; y < Height; y++)
++            {
++                const uint32_t mode = (below[y * Stride + Width] >> 24) & 0xF;
++                if (mode == 7 || mode == 1) continue;
++                const uint32_t color = below[y * Stride] & 0x3F3F3F;
++                changes[side] += color != last;
++                last = color;
++            }
++        }
++        return changes[0] > 6 && changes[1] > 6;
++    }
++
++    void FindRuns(const uint32_t* lines)
++    {
++        Runs.clear();
++        for (int y = 0; y < Height; y++)
++        {
++            RowStart[y] = (int)Runs.size();
++            const uint32_t* line = lines + y * Stride;
++            if (((line[Width * 3] >> 16) & 3) != 1) continue; // not a normal picture
++            const uint32_t* kind = line + Width * 2;
++            int last = -1000;
++            for (int x = 0; x < Width; x++)
++            {
++                const uint32_t mode = (kind[x] >> 24) & 0xF;
++                if (mode != 7 && mode != 1) continue; // 3D is on top here
++                if (x - last > GapX) Runs.push_back({y, x, x});
++                Runs.back().X1 = last = x;
++            }
++        }
++        RowStart[Height] = (int)Runs.size();
++    }
++
++    void Join()
++    {
++        const int count = (int)Runs.size();
++        Parent.resize(count);
++        for (int i = 0; i < count; i++) Parent[i] = i;
++        for (int y = 1; y < Height; y++)
++        {
++            for (int up = std::max(0, y - GapY); up < y; up++)
++            {
++                int j = RowStart[up];
++                for (int i = RowStart[y]; i < RowStart[y + 1]; i++)
++                {
++                    while (j < RowStart[up + 1] && Runs[j].X1 + GapX < Runs[i].X0) j++;
++                    for (int k = j; k < RowStart[up + 1] && Runs[k].X0 <= Runs[i].X1 + GapX; k++)
++                        Parent[Root(i)] = Root(k);
++                }
++            }
++        }
++
++        Boxes.assign(count, Piece {Width, Height, -1, -1});
++        for (int i = 0; i < count; i++)
++        {
++            Piece& box = Boxes[Root(i)];
++            box.X0 = std::min(box.X0, Runs[i].X0); box.X1 = std::max(box.X1, Runs[i].X1);
++            box.Y0 = std::min(box.Y0, Runs[i].Y);  box.Y1 = std::max(box.Y1, Runs[i].Y);
++        }
++    }
++
++    static bool SamePlace(const Piece& a, const Piece& b, uint8_t side) noexcept
++    {
++        const int shift = side == Left ? a.X0 - b.X0 : a.X1 - b.X1;
++        return shift >= -1 && shift <= 1 && std::abs(a.Y0 - b.Y0) <= 2 && a.Y1 >= b.Y1 - 8;
++    }
++
++    void Decide(Piece& piece)
++    {
++        const int left = piece.X0, right = Width - 1 - piece.X1;
++        uint8_t side = Stay;
++        if (left <= Near && right >= Far) side = Left;
++        else if (right <= Near && left >= Far) side = Right;
++        if (side == Stay) return;
++        if (piece.X1 - piece.X0 < Small && piece.Y1 - piece.Y0 < Small) return;
++
++        // A mark that follows something in the scenery also passes by the sides,
++        // but does not stop there. What comes in from outside is taken at once.
++        bool moved = false;
++        for (const Piece& old : Known)
++        {
++            if (old.X1 < piece.X0 || old.X0 > piece.X1 || old.Y1 < piece.Y0 || old.Y0 > piece.Y1) continue;
++            const int shift = side == Left ? piece.X0 - old.X0 : piece.X1 - old.X1;
++            if (shift >= -1 && shift <= 1 && std::abs(piece.Y0 - old.Y0) <= 2)
++                piece.Age = std::max(piece.Age, std::min(old.Age + Passed, 1000));
++            moved |= old.Side == side;
++            if (std::abs(piece.X0 - old.X0) <= 1 && std::abs(piece.X1 - old.X1) <= 1
++                && std::abs(piece.Y0 - old.Y0) <= 1 && std::abs(piece.Y1 - old.Y1) <= 1)
++                piece.SameSize = std::max(piece.SameSize, std::min(old.SameSize + Passed, 1000));
++        }
++        Piece* place = nullptr;
++        for (Piece& known : Places)
++            if (known.Side == side && SamePlace(piece, known, side)) place = &known;
++        if (moved || place || piece.Age >= Settled || std::min(left, right) == 0) piece.Side = side;
++
++        // Something that passes next to it, like a mark over an enemy, does not go along
++        // unless it stays there.
++        const bool settled = piece.SameSize >= Settled;
++        if (place && !settled)
++        {
++            piece.From = place->X0 - Margin; piece.To = place->X1 + Margin;
++            piece.Top = place->Y0 - Margin;  piece.Bottom = place->Y1 + Margin;
++        }
++        else if (place)
++        {
++            place->X0 = piece.X0; place->X1 = piece.X1; place->Y0 = piece.Y0; place->Y1 = piece.Y1;
++        }
++        else if (piece.Side != Stay && settled)
++        {
++            if (Places.size() >= 32) Places.erase(Places.begin());
++            Places.push_back(piece);
++        }
++    }
++};
++
++}
+diff --git a/src/WideMelon.h b/src/WideMelon.h
+index 2e7d20d..02f7a0b 100644
+--- a/src/WideMelon.h
++++ b/src/WideMelon.h
+@@ -3,6 +3,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #pragma once
+ 
++#include <atomic>
+ #include <cstdint>
+ 
+ namespace WideMelon
+@@ -11,6 +12,9 @@ namespace WideMelon
+ constexpr int NativeWidth = 256;
+ constexpr int MaxWidth = 768;
+ 
++// Life bars and such go to the sides of the wide picture (see WideHud.h).
++inline std::atomic<bool> HudAtSides {true};
++
+ // Anything outside 256..768 or odd falls back to the native width.
+ inline int SanitizeWidth(int width)
+ {
 diff --git a/src/Wifi.cpp b/src/Wifi.cpp
 index a054928..aafba50 100644
 --- a/src/Wifi.cpp

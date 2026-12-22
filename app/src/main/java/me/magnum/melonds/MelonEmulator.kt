@@ -311,6 +311,11 @@ object MelonEmulator {
      */
     external fun setWidescreenViewWidth(width: Int)
 
+    /**
+     * In widescreen, life bars and the like go to the sides of the wide picture instead of staying in the middle.
+     */
+    external fun setHudAtSides(enabled: Boolean)
+
     external fun takeScreenshot(): IntArray?
 
     external fun setFastForwardEnabled(enabled: Boolean)

@@ -114,6 +114,7 @@ class SharedPreferencesSettingsRepository(
         private const val KEY_WIDESCREEN_OVERLAY_SIZE = "widescreen_overlay_size"
         private const val KEY_WIDESCREEN_OVERLAY_OPACITY = "widescreen_overlay_opacity"
         private const val KEY_WIDESCREEN_FALLBACK = "widescreen_fallback"
+        private const val KEY_WIDESCREEN_HUD = "widescreen_hud_at_sides"
         private const val KEY_DUAL_SCREEN_INTEGER_SCALE = "dual_screen_integer_scale"
         private const val KEY_DUAL_SCREEN_INTERNAL_FILL = "dual_screen_internal_fill_height"
         private const val KEY_DUAL_SCREEN_EXTERNAL_FILL = "dual_screen_external_fill_height"
@@ -1421,6 +1422,7 @@ class SharedPreferencesSettingsRepository(
             overlaySizePercent = preferences.getInt(KEY_WIDESCREEN_OVERLAY_SIZE, 40),
             overlayOpacityPercent = preferences.getInt(KEY_WIDESCREEN_OVERLAY_OPACITY, 85),
             fallback = getEnumPreference(KEY_WIDESCREEN_FALLBACK, WidescreenFallback.STRETCH),
+            hudAtSides = preferences.getBoolean(KEY_WIDESCREEN_HUD, true),
         )
     }
 
@@ -1432,6 +1434,7 @@ class SharedPreferencesSettingsRepository(
             KEY_WIDESCREEN_OVERLAY_SIZE,
             KEY_WIDESCREEN_OVERLAY_OPACITY,
             KEY_WIDESCREEN_FALLBACK,
+            KEY_WIDESCREEN_HUD,
         )
         return combine(keys.map { key -> getOrCreatePreferenceSharedFlow(key) { } }) {
             getWidescreenConfiguration()

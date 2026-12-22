@@ -15,6 +15,13 @@
 This is an unofficial fork of [WideMelon for Android](https://github.com/pruefsumme/widemelon-android) by pruefsumme.
 Please don't report problems with it there.
 
+<p align="center">
+  <img src="docs/screenshots/widescreen.jpg" width="860" alt="Five games, twice each: on the left in 4:3 with black bars, on the right filling the screen, with the life bars and counters at its sides">
+  <br>
+  <sub>Left: the original 4:3 picture. Right: widescreen, with the HUD at the sides.<br>
+  Pokémon White 2, Pokémon Black, Spider-Man: Web of Shadows, Ultimate Spider-Man and Mario Kart DS, at 4x resolution in an Android emulator</sub>
+</p>
+
 ## What this fork adds
 
 - **Real 120 Hz.** The emulated DS screen can refresh 120 times a second. No frames are generated: the game itself
@@ -28,6 +35,13 @@ Please don't report problems with it there.
   round of changes.
 - **The 2D on another core.** With OpenGL, a second processor core draws the 2D layers, which leaves the main one more
   time for the game. *Settings › System › Draw 2D on another core* turns it off.
+- **Sound without cuts when a game slows down.** While a game runs a bit under full speed the sound is stretched, at the
+  same pitch, instead of stopping several times a second.
+- **No flickering sides in widescreen** in games that draw 3D on both screens in turns (Spider-Man: Friend or Foe).
+- **No black frame in widescreen** in games that hide the outermost pixels of the 3D picture (Ultimate Spider-Man).
+- **HUD at the sides in widescreen.** Life bars, scores and icons move to the sides of the wide picture, and dialogs stay
+  in the middle. It works from the picture, not from a list of games. *Settings › WideMelon › Move the HUD to the sides*
+  turns it off. It stays put where the scenery is a flat 4:3 picture, as in the battles of Pokémon Platinum.
 - **Whole cheat folders at once.** A switch on each folder turns all its cheats on or off, as a 120 fps patch can have
   dozens of parts.
 - **A build for the Retroid Pocket Duo**, next to the general one.
@@ -40,9 +54,9 @@ standing still, with OpenGL. Busier scenes have not been measured and can drop b
 There is no download yet: [build it](docs/refresh-120hz.md#building). It installs next to WideMelon as "WideMelon 120"
 (`io.github.pruefsumme.widemelon.p120`).
 
-You also need a screen that runs at 120 Hz and a patch for your game. There are eight so far, all work in progress:
+You also need a screen that runs at 120 Hz and a patch for your game. There are ten so far, all work in progress:
 Pokémon Black, White 2, Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows, Spider-Man 3, Spider-Man: Friend
-or Foe, and Sonic Chronicles. Get them, with the progress of each, in
+or Foe, Ultimate Spider-Man, Mario Kart DS, and Sonic Chronicles. Get them, with the progress of each, in
 [ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats). Turn on either the 60 or the 120 fps
 codes of a game, never both.
 
@@ -50,7 +64,7 @@ codes of a game, never both.
 
 # About WideMelon
 
-From here on this is the original README. Its downloads and package names are those of the original app, not of this fork.
+From here on this is the original README, without its pictures. Its downloads and package names are those of the original app, not of this fork.
 
 WideMelon draws the 3D in DS games wider, so the top screen fills your display instead of sitting in a 4:3 box. Menus,
 text and the HUD keep their normal size. No widescreen cheats or patches needed.
@@ -59,12 +73,6 @@ It's the Android version of [WideMelon](https://github.com/pruefsumme/widemelon)
 [melonDS](https://melonds.kuribo64.net/).
 
 ## Getting started
-
-<p align="center">
-  <img src="docs/screenshots/phone.jpg" width="720" alt="Pokémon HeartGold/SoulSilver in widescreen on a phone">
-  <br>
-  <sub>On a phone</sub>
-</p>
 
 Install the APK from the [releases page](https://github.com/pruefsumme/widemelon-android/releases/latest), pick your
 ROM folder and start a game. Widescreen is on by default.
@@ -95,12 +103,6 @@ Everything widescreen related is in *Settings › WideMelon*, and in game under 
 - Hardcore RetroAchievements always runs at the normal width so it stays fair.
 
 Everything else from WatermelonDS is still here: RetroAchievements, shaders, the layout editor, DSiWare and more.
-
-<p align="center">
-  <img src="docs/screenshots/ayn-thor.jpg" width="360" alt="A Pokémon battle in widescreen on an AYN Thor">
-  <br>
-  <sub>On an AYN Thor, photo by <a href="https://github.com/darreoncollins">@darreoncollins</a></sub>
-</p>
 
 ## Launching from a frontend
 
@@ -138,6 +140,5 @@ The widescreen changes to the emulator core live in
 - [melonDS Android](https://github.com/rafaelvcaetano/melonDS-android) by rafaelvcaetano
 - [WatermelonDS](https://github.com/SapphireRhodonite/WatermelonDS) by SapphireRhodonite
 - [librashader](https://github.com/SnowflakePowered/librashader) and [rcheevos](https://github.com/RetroAchievements/rcheevos)
-- AYN Thor photo by [darreoncollins](https://github.com/darreoncollins)
 
 Licensed under the GPLv3, like melonDS.

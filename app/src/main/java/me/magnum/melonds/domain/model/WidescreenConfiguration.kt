@@ -36,6 +36,7 @@ data class WidescreenConfiguration(
     val overlaySizePercent: Int,
     val overlayOpacityPercent: Int,
     val fallback: WidescreenFallback,
+    val hudAtSides: Boolean = true,
 ) {
     val isEnabled get() = mode != WidescreenMode.OFF
 

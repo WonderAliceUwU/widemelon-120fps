@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "WideMelon.h"
 #include <atomic>
 #include <utility>
 #include <vector>
@@ -2977,6 +2978,12 @@ JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_setWidescreenViewWidth(JNIEnv* env, jobject thiz, jint width)
 {
     MelonDSAndroid::setWidescreenViewWidth(width);
+}
+
+JNIEXPORT void JNICALL
+Java_me_magnum_melonds_MelonEmulator_setHudAtSides(JNIEnv* env, jobject thiz, jboolean enabled)
+{
+    WideMelon::HudAtSides = enabled == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

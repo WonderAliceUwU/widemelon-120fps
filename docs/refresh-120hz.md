@@ -148,3 +148,37 @@ Vulkan is not a way to it for now: it runs clearly worse than OpenGL on this con
 emulator thread is less loaded (81-86 % against 98 %, before these builds), but that is not time to
 spare: a thread that waits for the graphics card shows as less loaded too, and the Vulkan code has many
 such waits. Where it waits has not been measured.
+
+### Sound when the speed drops
+
+At 120 Hz a console in its normal power mode can spend seconds at 105-115 fps. The sound's speed control never goes under
+1, so the queue ran dry again and again. Now, under 75 % of the level aimed at, the queue is refilled by stretching the
+sound (`SPU::BufferAudio`). Simulated on a computer with work times like those logged on a Retroid Pocket Duo:
+
+| speed | cuts in 2 s before | now |
+|---|---|---|
+| 120 fps | 0 | 0 |
+| 110-112 fps | 4-9 | 0 |
+| 100 fps, 80 fps | not measured | 0 |
+| 60 fps (half speed) | not measured | 3-13 |
+| 120 fps with a 67 ms stop | 1 | 0-1 |
+
+## HUD at the sides in widescreen
+
+`melonDS-android-lib/src/WideHud.h` looks at the finished 2D picture of the top screen, each time it is composed, and
+groups the pixels that are over the 3D into pieces (parts less than 8 pixels apart go together). A piece goes to a side if it
+is within 14 pixels of it and at least 56 from the other one. The compositor then draws it at that side of the wide
+picture, over the 3D that is there, and shows the 3D where it was.
+
+What stays: anything that crosses the screen (dialogs), marks under 20 pixels (they follow things in the scenery), what
+has not been still for 100 pictures (comic words) unless it touches the side or was already seen in that place, and
+everything when there is a 2D picture behind the 3D (battles in Pokemon Platinum), because that one is only 256 wide.
+
+Once a piece has been 100 pictures in a place with the same size, only that part moves: a mark over an enemy that passes
+next to a life bar (Spider-Man 3) does not go along, unless it stays there as long.
+
+Games that draw 3D on both screens in turns keep the whole last wide picture on the frames in between, not only its sides,
+if its HUD was moved: at most 4 in a row.
+
+Checked on the Mac: Pokemon Black (battle), Spider-Man 3, Web of Shadows, Ultimate Spider-Man, Friend or Foe, Mario Kart DS and
+Pokemon Platinum in an Android emulator with OpenGL. Not checked on a device. It takes 0.03 to 0.12 ms a picture on the Mac.

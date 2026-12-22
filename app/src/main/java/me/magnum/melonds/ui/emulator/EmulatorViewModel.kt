@@ -2668,6 +2668,7 @@ class EmulatorViewModel @Inject constructor(
         )
 
         _canToggleBottomScreen.value = result.canToggleBottomScreen
+        MelonEmulator.setHudAtSides(state.configuration.hudAtSides)
         if (result.viewWidth != appliedWidescreenViewWidth) {
             appliedWidescreenViewWidth = result.viewWidth
             MelonEmulator.setWidescreenViewWidth(result.viewWidth)
