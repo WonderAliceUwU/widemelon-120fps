@@ -18,34 +18,17 @@ emulated display refresh at 120 Hz while a patched game asks for it. No frames a
 System properties, read when the app starts: `debug.wm.refresh` (0: as the game asks, the default; 1; 2:
 always) and `debug.wm.arm9x` (1, 2 or 4). `adb logcat -s wm120` shows the speed and the work a frame.
 
-## Pokemon SoulSilver (USA)
+## Patches
 
-`mods/soulsilver-120/` is the overworld part of the 60 fps patch in
-https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps, with steps, animations and waits divided by 4 instead of 2.
-Build with `DS60_TOOLS=<that repository>/tools python3 mods/soulsilver-120/build_codes.py`.
+The game patches are not in this repository: they are in
+[ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps), with their sources and what was measured in
+each game.
 
-Walking in the Pokemon Center, on a computer (`tools/host`):
-
-| | ARM9 | Different images a second | Tiles walked in 0.9 s |
-|---|---|---|---|
-| Original | x1 | about 30 | 6 |
-| 60 fps patch | x2 | 60 | 6 |
-| This one | x4 | 120 | 6 |
-
-Outdoors (Vermilion City) the route is the same as the original's too. With the ARM9 at x2 the steps do
-not fit, and the patch's load check goes back to 30 most of the time.
-
-On a Retroid Pocket Duo in its high performance mode: 120.0 frames a second walking indoors and
-outdoors, about 7.1 ms of work a frame of the 8.33 there are (95 % under 8.8, so the margin is thin).
-Walking speed is the original's. In its limited mode it reached 80 before the last improvements; not
-measured since.
+## Also in the core patch
 
 The core patch also has fixes from WatermelonDS (64-bit square roots, VRAM status, a sound buffer leak,
 the 12-bit microphone), skips the time both CPUs wait (after Dusknight4's WideMelon; pictures and sound
 are the same as without), and loads save states made with the ARM9 at another speed.
-
-Not checked: jumps and ledges, the bicycle, surfing, emotes, long sessions, and saving. Battles,
-menus and events stay at the game's own 30.
 
 The ARM9's speed is a setting (System, "DS processor speed"): x1, x2, x4, or automatic, the default,
 which is x4 while a game is at 120 Hz and x2 otherwise. It can change while a game runs.

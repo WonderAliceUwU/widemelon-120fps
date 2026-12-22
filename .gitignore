@@ -12,4 +12,13 @@ common/bin/
 rcheevos-api/bin/
 *.patch
 !/app/librashader-patches/*.patch
+!/patches/*.patch
+
+# Games, saves, states and recordings never go here; game patches live in ds-3ds-60fps-120fps
+/mods/
+/build-host/
+*.nds
+*.sav
+*.mln
+*.profraw
 
