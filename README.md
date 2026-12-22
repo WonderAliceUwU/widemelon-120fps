@@ -55,8 +55,8 @@ There is no download yet: [build it](docs/refresh-120hz.md#building). It install
 (`io.github.pruefsumme.widemelon.p120`).
 
 You also need a screen that runs at 120 Hz and a patch for your game. There are ten so far, all work in progress:
-Pokémon Black, White 2, Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows, Spider-Man 3, Spider-Man: Friend
-or Foe, Ultimate Spider-Man, Mario Kart DS, and Sonic Chronicles. Get them, with the progress of each, in
+Pokémon Black and White 2 (overworld and battles), Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows,
+Spider-Man 3, Spider-Man: Friend or Foe, Ultimate Spider-Man, Mario Kart DS, and Sonic Chronicles. Get them, with the progress of each, in
 [ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats). Turn on either the 60 or the 120 fps
 codes of a game, never both.
 
