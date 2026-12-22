@@ -3,8 +3,7 @@
 A DS refreshes 60 times a second and no patch can make a game draw more often. This prototype lets the
 emulated display refresh at 120 Hz while a patched game asks for it. No frames are generated.
 
-**State (2026-12-21): plays on a Retroid Pocket Duo**, at a full 120 in its high performance mode in the
-scenes measured below. Not tried on other devices.
+**State (2026-12-21): plays on a Retroid Pocket Duo**, at a full 120 in the scenes measured below. Not tried on other devices.
 
 ## How it works
 
@@ -22,7 +21,7 @@ always) and `debug.wm.arm9x` (1, 2 or 4). `adb logcat -s wm120` shows the speed 
 ## Pokemon SoulSilver (USA)
 
 `mods/soulsilver-120/` is the overworld part of the 60 fps patch in
-https://github.com/WonderAliceUwU/60fps-ds-3ds, with steps, animations and waits divided by 4 instead of 2.
+https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps, with steps, animations and waits divided by 4 instead of 2.
 Build with `DS60_TOOLS=<that repository>/tools python3 mods/soulsilver-120/build_codes.py`.
 
 Walking in the Pokemon Center, on a computer (`tools/host`):
@@ -72,7 +71,7 @@ is from this and how much from the profile has not been measured apart.
 
 ## Performance on a Retroid Pocket Duo
 
-Spider-Man: Web of Shadows at 120 Hz (`wos120` in 60fps-ds-3ds), standing still, OpenGL, the
+Spider-Man: Web of Shadows at 120 Hz (`wos120` in ds-3ds-60fps-120fps), standing still, OpenGL, the
 `retroid-duo` build, 2026-12-21:
 
 | | Normal mode | High performance mode |
@@ -107,19 +106,42 @@ On a Retroid Pocket Duo (its own build, OpenGL, normal mode, standing still in W
 went from about 100 to 120. The emulator thread is still at 98 % of its core there, so there is little to
 spare for heavier scenes; the graphics card is at 22 %.
 
+### Third round: the 2D on another core
+
+With OpenGL, the two screens' 2D lines are drawn on a second thread ("Lines2D"), by the same code. The
+emulator hands over each line with the registers, palette and sprite list it had. It only waits when video
+memory that the 2D reads changes, before lines that capture or show memory (those stay on its own thread),
+and at the end of the frame. The 3D picture has two textures, so the next can start while the last one
+waits for its 2D. *Settings › System › Draw 2D on another core* turns it off, also while a game runs.
+
+On a Retroid Pocket Duo (its own build, OpenGL, normal mode, standing still in Web of Shadows), switching
+it on and off twice in the same scene, 6 s each, 2026-12-22:
+
+| | Off | On |
+|---|---|---|
+| Pictures a second (the app's counter, one reading) | 113 | 120 |
+| Emulator thread, share of a core | 98 % | 86-88 % |
+| 2D thread, share of another core | - | 28-29 % |
+| Graphics card | 22 % | 22 % |
+
+On a computer (M-series Mac, JIT, no 3D drawing), time a frame: Sonic Chronicles -35 %, Web of Shadows
+-23 %, SoulSilver -19 %, Sonic Rush -18 %, Pokemon Black -17 %, Friend or Foe -9 %.
+
+Checked: the 2D data and the sound are the same with it on and off in ten scenes of eight games, and a race
+checker finds nothing in two of them (Pokemon Black with captures, and Sonic Chronicles). In widescreen, one
+scene of Web of Shadows was compared by eye. Not measured: battery, and scenes in motion.
+
 ### What could make it faster
 
-Not done. The normal mode reaches 120 standing still, with next to nothing to spare. On a computer, without
-the 3D drawing, its time goes mostly to the geometry engine and its command queue, then the 2D layers.
+Not done. On a computer, without the 3D drawing, the emulator thread's time goes mostly to the geometry
+engine and its command queue.
 
 1. **Geometry engine.** Still the largest part. Done so far: matrices on NEON, a short way for polygons that
    are all inside the view, and for DMA from main memory to the command queue. That gave 3-6 % in Web of
    Shadows and nothing in Sonic Chronicles; what is left is spread thin.
-2. **2D layers on another core.** The two screens' lines are drawn on the emulator thread. The hard part
-   is games that change registers or video memory in the middle of a picture. Same check.
-3. **Profile from the device.** The current one is from a computer, so it knows nothing of the OpenGL
+2. **Profile from the device.** The current one is from a computer, so it knows nothing of the OpenGL
    code. Recording in the app would cover it.
-4. **The app's own frame log** (`wm120`, in the first prototype), to measure pictures a second and work a
+3. **The app's own frame log** (`wm120`, in the first prototype), to measure pictures a second and work a
    frame without reading a counter.
 
 Vulkan is not a way to it for now: it runs clearly worse than OpenGL on this console, as seen in play. Its

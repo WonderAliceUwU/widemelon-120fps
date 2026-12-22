@@ -43,6 +43,13 @@
             android:entries="@array/arm9_speed_options"
             android:entryValues="@array/arm9_speed_values" />
 
+    <SwitchPreference
+            android:key="threaded_2d"
+            android:title="@string/threaded_2d"
+            android:summary="@string/threaded_2d_summary"
+            app:iconSpaceReserved="false"
+            android:defaultValue="true" />
+
     <ListPreference
             android:key="frameskip_mode"
             android:title="@string/frameskip_mode"

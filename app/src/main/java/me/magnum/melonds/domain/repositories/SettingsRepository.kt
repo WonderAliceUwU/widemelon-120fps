@@ -31,6 +31,9 @@ interface SettingsRepository {
 
     /** How many times its own clock the DS's main processor runs at: 1, 2, 4, or 0 for 4 in games at 120 Hz and 2 in others. */
     fun observeArm9Speed(): Flow<Int>
+
+    /** Whether the OpenGL renderer draws the 2D on another thread. */
+    fun observeThreaded2D(): Flow<Boolean>
     fun getFrameskipConfiguration(): FrameskipConfiguration
     fun observeFrameskipConfiguration(): Flow<FrameskipConfiguration>
 

@@ -1,6 +1,6 @@
 // Runs a game in the core without a screen, on a computer. host ROM --secs S [--save F] [--keys "t:MASKHEX:dur,..."] [--shot t1,t2,...] [--out PREFIX] [--codes codes.txt] [--watch ADDR,...] [--state-in F] [--state-out F (at the end)]
 // Times are in emulated seconds, so the same script means the same at x1 and x2.
-// Environment: REFRESH=1|2 ARM9X=1|2|4 or 0 (4 at 120 Hz, else 2), NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
+// Environment: REFRESH=1|2 ARM9X=1|2|4 or 0 (4 at 120 Hz, else 2), TH2D=0 (with NULL3D=2: draw the 2D on the emulator's thread), NOSKIP=1 (run through the time both CPUs wait), SUM=1 (print a checksum of every picture and of the sound)
 // Built with -DPROFILE=ON it runs the JIT and records which code runs to LLVM_PROFILE_FILE; NULL3D=1 leaves the software 3D renderer out, NULL3D=2 also draws the 2D as for OpenGL (see tools/pgo)
 #include "NDS.h"
 #include "NDSCart.h"
@@ -25,7 +25,7 @@
 using namespace melonDS;
 static int Env(const char* n,int d){const char*v=getenv(n);return v?atoi(v):d;}
 namespace melonDS::Platform {
-u32 RequestedDisplayRefresh(){return Env("REFRESH",0);} static u32 Now=1; void SetDisplayRefresh(u32 r){Now=r;} u32 RequestedARM9Speed(u32 r){int x=Env("ARM9X",1);return x?x:r==2?4:2;}
+u32 RequestedDisplayRefresh(){return Env("REFRESH",0);} static u32 Now=1; void SetDisplayRefresh(u32 r){Now=r;} u32 RequestedARM9Speed(u32 r){int x=Env("ARM9X",1);return x?x:r==2?4:2;} bool Wants2DThread(){return Env("TH2D",1);}
 void SignalStop(StopReason r,void*){printf("STOP %d\n",(int)r);}
 std::string GetLocalFilePath(const std::string&f){return f;}
 FileHandle* OpenFile(const std::string&,FileMode){return nullptr;} FileHandle* OpenLocalFile(const std::string&,FileMode){return nullptr;}

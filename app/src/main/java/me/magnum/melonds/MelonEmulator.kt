@@ -323,6 +323,8 @@ object MelonEmulator {
 
     external fun setArm9Speed(speed: Int)
 
+    external fun setThreaded2D(enabled: Boolean)
+
     external fun setVulkanDrsEnabled(enabled: Boolean)
 
     external fun setMuteOnFastForward(enabled: Boolean)

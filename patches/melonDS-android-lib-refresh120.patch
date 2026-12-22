@@ -89,7 +89,7 @@ index ab40046..1a00ed6 100644
      ARM9Timestamp <<= ARM9ClockShift;
      ARM9Target    <<= ARM9ClockShift;
 diff --git a/src/GPU.cpp b/src/GPU.cpp
-index 046878e..0f81577 100644
+index 046878e..51b30c0 100644
 --- a/src/GPU.cpp
 +++ b/src/GPU.cpp
 @@ -42,8 +42,9 @@ namespace melonDS
@@ -104,7 +104,42 @@ index 046878e..0f81577 100644
  #define FRAME_CYCLES  (LINE_CYCLES * 263)
  
  enum
-@@ -2002,10 +2003,10 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
+@@ -1640,6 +1641,8 @@ void GPU::ResetVRAMCache() noexcept
+ 
+ void GPU::Reset() noexcept
+ {
++    BlitPending = false;
++    if (GPU2D_Renderer) GPU2D_Renderer->Sync();
+     VCount = 0;
+     NextVCount = -1;
+     TotalScanlines = 0;
+@@ -1726,6 +1729,7 @@ void GPU::Reset() noexcept
+ 
+ void GPU::Stop() noexcept
+ {
++    if (GPU2D_Renderer) GPU2D_Renderer->Sync();
+     int fbsize;
+     if (GPU3D.IsRendererAccelerated())
+         fbsize = (256*3 + 1) * 192;
+@@ -1742,6 +1746,9 @@ void GPU::Stop() noexcept
+ 
+ void GPU::DoSavestate(Savestate* file) noexcept
+ {
++    GPU2D_Renderer->Sync();
++    OAMDirty = 0x3;
++    PaletteDirty = 0xF;
+     file->Section("GPUG");
+ 
+     file->Var16(&VCount);
+@@ -1859,6 +1866,7 @@ void GPU::SetRenderer3D(std::unique_ptr<Renderer3D>&& renderer) noexcept
+ 
+ void GPU::InitFramebuffers() noexcept
+ {
++    if (GPU2D_Renderer) GPU2D_Renderer->Sync();
+     int fbsize;
+     if (GPU3D.IsRendererAccelerated())
+         fbsize = (256*3 + 1) * 192;
+@@ -2002,10 +2010,10 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
      u8 oldcnt = VRAMCNT[bank];
      VRAMCNT[bank] = cnt;
  
@@ -117,7 +152,7 @@ index 046878e..0f81577 100644
      if (LogVuelcoActivo())
          fprintf(stderr, "[vuelco] f=%u vc=%u VRAMCNT %c %02X->%02X\n",
                  sVuelcoFotograma, VCount, "ABCD"[bank], oldcnt, cnt);
-@@ -2435,7 +2436,7 @@ void GPU::DisplayFIFO(u32 x) noexcept
+@@ -2435,7 +2443,7 @@ void GPU::DisplayFIFO(u32 x) noexcept
      {
          // transfer the next 8 pixels
          NDS.CheckDMAs(0, 0x04);
@@ -126,7 +161,26 @@ index 046878e..0f81577 100644
      }
      else
          GPU2D_A.SampleFIFO(253, 3); // sample the remaining pixels
-@@ -2628,7 +2629,7 @@ void GPU::StartScanline(u32 line) noexcept
+@@ -2539,8 +2547,18 @@ void GPU::StartHBlank(u32 line) noexcept
+         NDS.ScheduleEvent(Event_LCD, true, (LINE_CYCLES - HBLANK_CYCLES), LCD_FinishFrame, line+1);
+ }
+ 
++void GPU::FinishBlit(bool wait) noexcept
++{
++    if (wait) GPU2D_Renderer->Sync();
++    else if (!GPU2D_Renderer->Ready()) return;
++    BlitPending = false;
++    GPU3D.Blit(*this);
++}
++
+ void GPU::FinishFrame(u32 lines) noexcept
+ {
++    if (BlitPending) FinishBlit(true);
++    if (GPU2D_Renderer) GPU2D_Renderer->Sync();
+     FrontBuffer = FrontBuffer ? 0 : 1;
+     AssignFramebuffers();
+ 
+@@ -2628,9 +2646,12 @@ void GPU::StartScanline(u32 line) noexcept
          }
  
          if (RunFIFO)
@@ -134,12 +188,425 @@ index 046878e..0f81577 100644
 +            NDS.ScheduleEvent(Event_DisplayFIFO, false, 32 / NDS.DisplayRefresh, 0, 0);
      }
  
++    if (BlitPending && VCount > 192)
++        FinishBlit(false); // (FinishFrame waits for it)
++
      if (VCount == 262)
+     {
+         // frame end
+@@ -2668,7 +2689,11 @@ void GPU::StartScanline(u32 line) noexcept
+ 
+             // Need a better way to identify the openGL renderer in particular
+             if (GPU3D.IsRendererAccelerated())
+-                GPU3D.Blit(*this);
++            {
++                AtVBlank = {SwapSelladoBuffer[FrontBuffer ^ 1], GPU2D_A.DispCnt, GPU2D_A.BlendCnt, GPU2D_A.EVY, GPU2D_A.Enabled};
++                BlitPending = true;
++                FinishBlit(false);
++            }
+         }
+     }
+ 
+diff --git a/src/GPU.h b/src/GPU.h
+index 3db5e3e..df0b418 100644
+--- a/src/GPU.h
++++ b/src/GPU.h
+@@ -966,8 +966,16 @@ private:
+ 
+     std::unique_ptr<GPU2D::Renderer2D> GPU2D_Renderer = nullptr;
+ 
++public:
++    // The 2D lines may still be being drawn on another thread when VBlank starts, so the picture is put together
++    // when they are done, at the latest when the frame ends. This is what that needs, as it was at VBlank.
++    struct { u32 Swap, DispCnt; u16 BlendCnt; u8 EVY; bool Enabled; } AtVBlank {};
++    bool BlitPending = false;
++
+     u32 OAMDirty = 0;
+     u32 PaletteDirty = 0;
++private:
++    void FinishBlit(bool wait) noexcept;
+ };
+ }
+ 
+diff --git a/src/GPU2D.h b/src/GPU2D.h
+index 2dd0edf..abe268a 100644
+--- a/src/GPU2D.h
++++ b/src/GPU2D.h
+@@ -151,6 +151,10 @@ public:
+ 
+     virtual void VBlankEnd(Unit* unitA, Unit* unitB) = 0;
+ 
++    // Lines can be drawn on another thread: waits until all are done, or tells if they are.
++    virtual void Sync() noexcept {}
++    virtual bool Ready() noexcept { return true; }
++
+     virtual void ResetFrameskipState() noexcept {}
+     virtual bool StructuredVulkan2DSourceACaptureHasDominant2DReplay() const noexcept { return true; }
+ 
+@@ -160,6 +164,7 @@ public:
+         u8 backBuffer,
+         PhysicalScreen unitAScreen)
+     {
++        Sync();
+         Framebuffer[0] = unitA;
+         Framebuffer[1] = unitB;
+         FramebufferRoute[0] = {true, 0u, unitAScreen, backBuffer};
+@@ -177,6 +182,7 @@ public:
+ 
+     void SetFramebuffer(u32* unitA, u32* unitB)
+     {
++        Sync();
+         Framebuffer[0] = unitA;
+         Framebuffer[1] = unitB;
+         FramebufferRoute[0] = {};
 diff --git a/src/GPU2D_Soft.cpp b/src/GPU2D_Soft.cpp
-index f89b808..1470adb 100644
+index f89b808..e21d3c9 100644
 --- a/src/GPU2D_Soft.cpp
 +++ b/src/GPU2D_Soft.cpp
-@@ -9608,7 +9608,7 @@ void SoftRenderer::DrawScanlineBGMode(u32 line)
+@@ -16,6 +16,10 @@
+     with melonDS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#include <cstddef>
++#ifdef __ANDROID__
++#include <pthread.h>
++#endif
+ #include "GPU2D_Soft.h"
+ #include "GPU.h"
+ #include "GPU3D.h"
+@@ -2357,13 +2361,300 @@ SoftRenderer::activeVulkan2DPipelineStrategy() noexcept
+     return *ActiveVulkan2DPipelineStrategyInstance;
+ }
+ 
++
++template <typename M> static inline bool AlgunBitFiel(const M& m) noexcept;
++
++// Draws the 2D lines on another thread with the same code. For each line the emulator hands over the unit's
++// registers and, if they changed, copies of the palette and the sprite list; video memory is only updated once
++// the lines that use it are drawn. The emulator waits there, before a line it has to draw itself (see
++// StaysHere) and at the end of the frame.
++#pragma GCC diagnostic push
++#pragma GCC diagnostic ignored "-Winvalid-offsetof"
++struct SoftRenderer::LineThread
++{
++    static constexpr u32 Jobs = 1024, Copies = 64, Batch = 8;
++    static constexpr size_t First = offsetof(Unit, DispCnt);
++    static constexpr size_t Bytes = offsetof(Unit, MasterBrightness) + sizeof(u16) - First;
++    struct Job
++    {
++        u8 Unit, Sprites, Pal, Oam;
++        bool Enabled;
++        u32 Line, VCount, XPos;
++        u32* Dst;
++        alignas(8) u8 State[Bytes];
++    };
++    struct Copy { alignas(8) u8 Data[0x800]; u32 LastJob; };
++
++    melonDS::GPU& G;
++    std::unique_ptr<SoftRenderer> Own; // draws on the thread, with its own buffers
++    u32 Last[2] {};
++    bool SpritesHere[2] {true, true};
++    std::unique_ptr<Job[]> Ring {new Job[Jobs]};
++    std::unique_ptr<Copy[]> Pals {new Copy[Copies]()}, Oams {new Copy[Copies]()};
++    u32 CurPal = 0, CurOam = 0;
++    std::unique_ptr<Unit> Units[2];
++    alignas(128) std::atomic<u32> Head {0};
++    alignas(128) std::atomic<u32> Tail {0};
++    alignas(128) std::atomic<bool> Sleeping {false}, Waiting {false}, Quit {false};
++    Platform::Semaphore* Wake = Platform::Semaphore_Create();
++    Platform::Semaphore* Done = Platform::Semaphore_Create();
++    Platform::Thread* Thread = nullptr;
++
++    explicit LineThread(melonDS::GPU& g) : G(g), Own(std::make_unique<SoftRenderer>(g))
++    {
++        Own->OnLineThread = true;
++        for (u32 i = 0; i < 2; i++)
++        {
++            Units[i] = std::make_unique<Unit>(i, g);
++            Units[i]->Reset();
++        }
++        G.PaletteDirty = 0xF;
++        G.OAMDirty = 0x3;
++        Thread = Platform::Thread_Create([this] { Run(); });
++    }
++    ~LineThread()
++    {
++        Drain();
++        Quit = true;
++        Kick();
++        Platform::Thread_Wait(Thread);
++        Platform::Thread_Free(Thread);
++        Platform::Semaphore_Free(Wake);
++        Platform::Semaphore_Free(Done);
++    }
++    // Wakes the thread. Only every few lines: waking it costs the emulator time.
++    void Kick()
++    {
++        if (Sleeping.load() && Sleeping.exchange(false))
++            Platform::Semaphore_Post(Wake);
++    }
++    bool Ready() const { return Tail.load() == Head.load(std::memory_order_relaxed); }
++    void Drain() { WaitFor(Head.load(std::memory_order_relaxed)); }
++    void WaitFor(u32 job)
++    {
++        if (s32(Tail.load() - job) >= 0) return;
++        Kick();
++        for (int i = 0; i < 2000; i++)
++        {
++            if (s32(Tail.load() - job) >= 0) return;
++            Pause();
++        }
++        Waiting = true;
++        if (Tail.load() == Head.load(std::memory_order_relaxed) && Waiting.exchange(false)) return;
++        Platform::Semaphore_Wait(Done);
++    }
++    static void Pause()
++    {
++#if defined(__aarch64__)
++        asm volatile("isb");
++#endif
++    }
++    u8 Current(std::unique_ptr<Copy[]>& copies, u32& cur, u32& dirty, const u8* live, u32 job)
++    {
++        if (dirty)
++        {
++            dirty = 0;
++            cur = (cur + 1) % Copies;
++            if (s32(copies[cur].LastJob - Tail.load()) > 0) Drain();
++            memcpy(copies[cur].Data, live, 0x800);
++        }
++        copies[cur].LastJob = job + 1;
++        return u8(cur);
++    }
++    void Push(u32 line, Unit* unit, bool sprites, u32* dst)
++    {
++        const u32 head = Head.load(std::memory_order_relaxed);
++        if (head - Tail.load() >= Jobs) Drain();
++        Job& j = Ring[head % Jobs];
++        j.Unit = u8(unit->Num);
++        j.Sprites = sprites;
++        j.Enabled = unit->Enabled;
++        j.Pal = Current(Pals, CurPal, G.PaletteDirty, G.Palette, head);
++        j.Oam = Current(Oams, CurOam, G.OAMDirty, G.OAM, head);
++        j.Line = line;
++        j.VCount = G.VCount;
++        j.XPos = G.GPU3D.GetRenderXPos();
++        j.Dst = dst;
++        memcpy(j.State, reinterpret_cast<const u8*>(unit) + First, Bytes);
++        Last[unit->Num] = head + 1;
++        Head.store(head + 1);
++        if (((head + 1) % Batch) == 0) Kick();
++    }
++    void Run()
++    {
++#ifdef __ANDROID__
++        pthread_setname_np(pthread_self(), "Lines2D");
++#endif
++        for (;;)
++        {
++            const u32 tail = Tail.load(std::memory_order_relaxed);
++            for (int i = 0; i < 500 && tail == Head.load(); i++) Pause();
++            if (tail == Head.load())
++            {
++                Sleeping = true;
++                if (tail != Head.load() || Quit.load())
++                {
++                    if (!Sleeping.exchange(false)) Platform::Semaphore_Wait(Wake);
++                }
++                else
++                    Platform::Semaphore_Wait(Wake);
++                if (Quit.load() && Tail.load() == Head.load()) return;
++                continue;
++            }
++            const Job& j = Ring[tail % Jobs];
++            Unit& u = *Units[j.Unit];
++            memcpy(reinterpret_cast<u8*>(&u) + First, j.State, Bytes);
++            u.Enabled = j.Enabled;
++            SoftRenderer& R = *Own;
++            R.Framebuffer[j.Unit] = j.Dst;
++            R.LinePalette = Pals[j.Pal].Data;
++            R.LineOAM = Oams[j.Oam].Data;
++            R.LineVCount = j.VCount;
++            R.LineXPos = j.XPos;
++            if (j.Sprites) R.DrawSpritesActivePipeline(j.Line, &u);
++            else           R.DrawScanlineActivePipeline(j.Line, &u);
++            Tail.store(tail + 1);
++            if (Waiting.load() && tail + 1 == Head.load() && Waiting.exchange(false))
++                Platform::Semaphore_Post(Done);
++        }
++    }
++
++    template<typename F> void Flat(u32 num, bool dirty, F make) { if (dirty) WaitFor(Last[num]); make(); }
++    void FlatBG(u32 num)
++    {
++        if (num == 0)
++        {
++            auto a = G.VRAMDirty_ABG.DeriveState(G.VRAMMap_ABG, G); Flat(num, AlgunBitFiel(a), [&]{ G.MakeVRAMFlat_ABGCoherent(a); });
++            auto b = G.VRAMDirty_ABGExtPal.DeriveState(G.VRAMMap_ABGExtPal, G); Flat(num, AlgunBitFiel(b), [&]{ G.MakeVRAMFlat_ABGExtPalCoherent(b); });
++            auto c = G.VRAMDirty_AOBJExtPal.DeriveState(&G.VRAMMap_AOBJExtPal, G); Flat(num, AlgunBitFiel(c), [&]{ G.MakeVRAMFlat_AOBJExtPalCoherent(c); });
++        }
++        else
++        {
++            auto a = G.VRAMDirty_BBG.DeriveState(G.VRAMMap_BBG, G); Flat(num, AlgunBitFiel(a), [&]{ G.MakeVRAMFlat_BBGCoherent(a); });
++            auto b = G.VRAMDirty_BBGExtPal.DeriveState(G.VRAMMap_BBGExtPal, G); Flat(num, AlgunBitFiel(b), [&]{ G.MakeVRAMFlat_BBGExtPalCoherent(b); });
++            auto c = G.VRAMDirty_BOBJExtPal.DeriveState(&G.VRAMMap_BOBJExtPal, G); Flat(num, AlgunBitFiel(c), [&]{ G.MakeVRAMFlat_BOBJExtPalCoherent(c); });
++        }
++    }
++    void FlatOBJ(u32 num)
++    {
++        if (num == 0) { auto a = G.VRAMDirty_AOBJ.DeriveState(G.VRAMMap_AOBJ, G); Flat(num, AlgunBitFiel(a), [&]{ G.MakeVRAMFlat_AOBJCoherent(a); }); }
++        else          { auto a = G.VRAMDirty_BOBJ.DeriveState(G.VRAMMap_BOBJ, G); Flat(num, AlgunBitFiel(a), [&]{ G.MakeVRAMFlat_BOBJCoherent(a); }); }
++    }
++
++    // What drawing a line leaves behind in the unit for the next one.
++    static void Advance(Unit& u, u32 line)
++    {
++        const u32 cnt = u.DispCnt, mode = cnt & 7;
++        if (!(cnt & (1<<7)))
++        {
++            auto window = [](u32& active, const u8* c) { active = (active & ~2u) | (c[0] > c[1] ? 2u : 0u); };
++            if (cnt & (1<<14)) window(u.Win1Active, u.Win1Coords);
++            if (cnt & (1<<13)) window(u.Win0Active, u.Win0Coords);
++            if ((cnt & 0x0800) && mode >= 1 && mode <= 5)
++            {
++                u.BGXRefInternal[1] += u.BGRotB[1];
++                u.BGYRefInternal[1] += u.BGRotD[1];
++            }
++            if ((cnt & 0x0400) && (mode == 2 || mode == 4 || mode == 5 || mode == 6))
++            {
++                u.BGXRefInternal[0] += u.BGRotB[0];
++                u.BGYRefInternal[0] += u.BGRotD[0];
++            }
++            if (u.BGMosaicY >= u.BGMosaicYMax)
++            {
++                u.BGMosaicY = 0;
++                u.BGMosaicYMax = u.BGMosaicSize[1];
++            }
++            else
++                u.BGMosaicY++;
++        }
++        u.UpdateMosaicCounters(line);
++    }
++};
++
++#pragma GCC diagnostic pop
++
++bool SoftRenderer::ThreadLines() const noexcept
++{
++    return ThreadWanted && GPU.GPU3D.IsRendererAccelerated() && !UseFaithfulVulkan2D()
++        && !MelonDSAndroid::areRendererDebugToolsEnabled();
++}
++
++void SoftRenderer::Sync() noexcept { if (Lines) Lines->Drain(); }
++
++bool SoftRenderer::Ready() noexcept
++{
++    if (!Lines || Lines->Ready()) return true;
++    Lines->Kick();
++    return false;
++}
++
++void SoftRenderer::PrepareHere(u32 num) noexcept
++{
++    LinePalette = GPU.Palette;
++    LineOAM = GPU.OAM;
++    if (!Lines) return;
++    Lines->WaitFor(Lines->Last[num]);
++}
++
++// Lines that capture or show memory read and write what the game sees: those stay on the emulator's thread.
++static bool StaysHere(const Unit& unit, u32 vcount)
++{
++    return unit.Num == 0 && ((((unit.DispCnt >> 16) & 0x3) >= 2) || unit.CaptureLatch
++        || ((vcount == 0 || vcount >= 192) && (unit.CaptureCnt & (1u << 31))));
++}
++
+ void SoftRenderer::DrawScanline(u32 line, Unit* unit)
+ {
++    const u32 num = unit->Num;
++    if (ThreadLines())
++    {
++        if (!Lines) Lines = std::make_unique<LineThread>(GPU);
++        const u32 vcount = GPU.VCount;
++        if (!Lines->SpritesHere[num] && !StaysHere(*unit, vcount))
++        {
++            const bool blank = vcount > 192 || (num && !unit->Enabled);
++            if (!blank) Lines->FlatBG(num);
++            Lines->Push(line, unit, false, Framebuffer[num]);
++            if (!blank) LineThread::Advance(*unit, vcount);
++            return;
++        }
++    }
++    PrepareHere(num);
++    if (Lines && !Lines->SpritesHere[num])
++    {
++        const SoftRenderer& r = *Lines->Own;
++        memcpy(OBJLine[num], r.OBJLine[num], sizeof(OBJLine[num]));
++        memcpy(OBJWindow[num], r.OBJWindow[num], sizeof(OBJWindow[num]));
++        NumSprites[num] = r.NumSprites[num];
++        SpritePriorities[num] = r.SpritePriorities[num];
++    }
+     activeVulkan2DPipelineStrategy().DrawScanline(line, unit);
+ }
+ 
+ void SoftRenderer::DrawSprites(u32 line, Unit* unit)
+ {
++    const u32 num = unit->Num;
++    if (line == 0 && num == 0) ThreadWanted = Platform::Wants2DThread();
++    if (ThreadLines())
++    {
++        if (!Lines) Lines = std::make_unique<LineThread>(GPU);
++        Lines->SpritesHere[num] = StaysHere(*unit, GPU.VCount);
++        if (!Lines->SpritesHere[num])
++        {
++            if (line == 0)
++            {
++                unit->OBJMosaicY = 0;
++                unit->OBJMosaicYCount = 0;
++            }
++            if (unit->DispCnt & 0x1000) Lines->FlatOBJ(num);
++            Lines->Push(line, unit, true, nullptr);
++            return;
++        }
++    }
++    else if (Lines)
++        Lines->SpritesHere[num] = true;
++    PrepareHere(num);
+     activeVulkan2DPipelineStrategy().DrawSprites(line, unit);
+ }
+ 
+@@ -7160,7 +7451,7 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+     u32* dst = &Framebuffer[CurUnit->Num][stride * physicalScanline];
+ 
+     int n3dline = static_cast<int>(physicalScanline);
+-    line = GPU.VCount;
++    line = OnLineThread ? LineVCount : GPU.VCount;
+     if (CurUnit->Num == 0 && line == 96u)
+         FaithfulSwapScanout =
+             GPU.SwapSelladoBuffer[GPU.FrontBuffer ? 0 : 1] & 1u;
+@@ -7314,7 +7605,8 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+     ClearStructuredVulkan2DLine(line);
+ 
+     // always render regular graphics
+-    if (CurUnit->Num == 0)
++    if (OnLineThread) {} // (done before the line was handed over)
++    else if (CurUnit->Num == 0)
+     {
+         auto bgDirty = GPU.VRAMDirty_ABG.DeriveState(GPU.VRAMMap_ABG, GPU);
+         GPU.MakeVRAMFlat_ABGCoherent(bgDirty);
+@@ -7826,9 +8118,9 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+         constexpr u32 kMetaFlagRegularCaptureUses3d = 1u << 21u;
+         constexpr u32 kMetaFlagVramCaptureUses3d = 1u << 22u;
+         constexpr u32 kMetaFlagExactRegularCaptureUses3d = 1u << 19u;
+-        u32 xpos = GPU.GPU3D.GetRenderXPos();
++        u32 xpos = OnLineThread ? LineXPos : GPU.GPU3D.GetRenderXPos();
+         u32 rendererMetaFlags = 0;
+-        const u32 engineACaptureCnt = GPU.GPU2D_A.CaptureCnt;
++        const u32 engineACaptureCnt = OnLineThread ? 0 : GPU.GPU2D_A.CaptureCnt; // (only for the Vulkan data)
+         const bool captureConfiguredFullScreen =
+             (engineACaptureCnt & (1u << 31u)) != 0u
+             && ((engineACaptureCnt >> 20u) & 0x3u) == 3u;
+@@ -9608,7 +9900,7 @@ void SoftRenderer::DrawScanlineBGMode(u32 line)
                  }
              }
          }
@@ -148,7 +615,7 @@ index f89b808..1470adb 100644
          {
              DoInterleaveSprites(0x40000 | (i<<16));
          }
-@@ -9640,7 +9640,7 @@ void SoftRenderer::DrawScanlineBGMode6(u32 line)
+@@ -9640,7 +9932,7 @@ void SoftRenderer::DrawScanlineBGMode6(u32 line)
                  }
              }
          }
@@ -157,7 +624,7 @@ index f89b808..1470adb 100644
          {
              DoInterleaveSprites(0x40000 | (i<<16))
          }
-@@ -9677,7 +9677,7 @@ void SoftRenderer::DrawScanlineBGMode7(u32 line)
+@@ -9677,7 +9969,7 @@ void SoftRenderer::DrawScanlineBGMode7(u32 line)
                  }
              }
          }
@@ -166,7 +633,18 @@ index f89b808..1470adb 100644
          {
              DoInterleaveSprites(0x40000 | (i<<16))
          }
-@@ -9780,7 +9780,30 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+@@ -9745,8 +10037,8 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+         }
+ 
+         u64 backdrop;
+-        if (CurUnit->Num) backdrop = *(u16*)&GPU.Palette[0x400];
+-        else     backdrop = *(u16*)&GPU.Palette[0];
++        if (CurUnit->Num) backdrop = *(u16*)&LinePalette[0x400];
++        else     backdrop = *(u16*)&LinePalette[0];
+ 
+         {
+             u8 r = (backdrop & 0x001F) << 1;
+@@ -9780,7 +10072,30 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
          case 7: DrawScanlineBGMode7(line); break;
          }
  
@@ -198,7 +676,35 @@ index f89b808..1470adb 100644
          {
              for (int i = 0; i < 256; i++)
              {
-@@ -10837,6 +10860,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+@@ -9970,8 +10285,8 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+         ComposedObjCaptureIdentity.fill({});
+ 
+     u64 backdrop;
+-    if (CurUnit->Num) backdrop = *(u16*)&GPU.Palette[0x400];
+-    else     backdrop = *(u16*)&GPU.Palette[0];
++    if (CurUnit->Num) backdrop = *(u16*)&LinePalette[0x400];
++    else     backdrop = *(u16*)&LinePalette[0];
+ 
+     {
+         u8 r = (backdrop & 0x001F) << 1;
+@@ -10774,14 +11089,14 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+         tilesetaddr = ((bgcnt & 0x003C) << 12);
+         tilemapaddr = ((bgcnt & 0x1F00) << 3);
+ 
+-        pal = (u16*)&GPU.Palette[0x400];
++        pal = (u16*)&LinePalette[0x400];
+     }
+     else
+     {
+         tilesetaddr = ((CurUnit->DispCnt & 0x07000000) >> 8) + ((bgcnt & 0x003C) << 12);
+         tilemapaddr = ((CurUnit->DispCnt & 0x38000000) >> 11) + ((bgcnt & 0x1F00) << 3);
+ 
+-        pal = (u16*)&GPU.Palette[0];
++        pal = (u16*)&LinePalette[0];
+     }
+ 
+     // adjust Y position in tilemap
+@@ -10837,6 +11152,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
                                           + (((curtile & 0x0800) ? (7-(yoff&0x7)) : (yoff&0x7)) << 3);
  
                  if (mosaic) lastxpos = xpos;
@@ -212,7 +718,7 @@ index f89b808..1470adb 100644
              }
  
              // draw pixel
-@@ -10883,6 +10913,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+@@ -10883,6 +11205,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
                                           + (((curtile & 0x0800) ? (7-(yoff&0x7)) : (yoff&0x7)) << 2);
  
                  if (mosaic) lastxpos = xpos;
@@ -226,7 +732,72 @@ index f89b808..1470adb 100644
              }
  
              // draw pixel
-@@ -11683,6 +11720,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -10953,14 +11282,14 @@ void SoftRenderer::DrawBG_Affine(u32 line, u32 bgnum)
+         tilesetaddr = ((bgcnt & 0x003C) << 12);
+         tilemapaddr = ((bgcnt & 0x1F00) << 3);
+ 
+-        pal = (u16*)&GPU.Palette[0x400];
++        pal = (u16*)&LinePalette[0x400];
+     }
+     else
+     {
+         tilesetaddr = ((CurUnit->DispCnt & 0x07000000) >> 8) + ((bgcnt & 0x003C) << 12);
+         tilemapaddr = ((CurUnit->DispCnt & 0x38000000) >> 11) + ((bgcnt & 0x1F00) << 3);
+ 
+-        pal = (u16*)&GPU.Palette[0];
++        pal = (u16*)&LinePalette[0];
+     }
+ 
+     u16 curtile;
+@@ -11300,8 +11629,8 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+         {
+             // 256-color bitmap
+ 
+-            if (CurUnit->Num) pal = (u16*)&GPU.Palette[0x400];
+-            else              pal = (u16*)&GPU.Palette[0];
++            if (CurUnit->Num) pal = (u16*)&LinePalette[0x400];
++            else              pal = (u16*)&LinePalette[0];
+ 
+             u8 color;
+ 
+@@ -11359,14 +11688,14 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+             tilesetaddr = ((bgcnt & 0x003C) << 12);
+             tilemapaddr = ((bgcnt & 0x1F00) << 3);
+ 
+-            pal = (u16*)&GPU.Palette[0x400];
++            pal = (u16*)&LinePalette[0x400];
+         }
+         else
+         {
+             tilesetaddr = ((CurUnit->DispCnt & 0x07000000) >> 8) + ((bgcnt & 0x003C) << 12);
+             tilemapaddr = ((CurUnit->DispCnt & 0x38000000) >> 11) + ((bgcnt & 0x1F00) << 3);
+ 
+-            pal = (u16*)&GPU.Palette[0];
++            pal = (u16*)&LinePalette[0];
+         }
+ 
+         u16 curtile;
+@@ -11478,8 +11807,8 @@ void SoftRenderer::DrawBG_Large(u32 line) // BG is always BG2
+ 
+     // 256-color bitmap
+ 
+-    if (CurUnit->Num) pal = (u16*)&GPU.Palette[0x400];
+-    else     pal = (u16*)&GPU.Palette[0];
++    if (CurUnit->Num) pal = (u16*)&LinePalette[0x400];
++    else     pal = (u16*)&LinePalette[0];
+ 
+     u8 color;
+ 
+@@ -11584,7 +11913,7 @@ void SoftRenderer::InterleaveSprites(u32 prio)
+         + (CurUnit->Num * kStructuredScreenWidth);
+     const bool faithfulObjTagsAvailable =
+         OBJLineFaithfulCaptureTagsAvailable[CurUnit->Num];
+-    u16* pal = (u16*)&GPU.Palette[CurUnit->Num ? 0x600 : 0x200];
++    u16* pal = (u16*)&LinePalette[CurUnit->Num ? 0x600 : 0x200];
+ 
+     if (CurUnit->DispCnt & 0x80000000)
+     {
+@@ -11683,6 +12012,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
      }
  
      NumSprites[CurUnit->Num] = 0;
@@ -234,7 +805,26 @@ index f89b808..1470adb 100644
      memset(OBJLine[CurUnit->Num], 0, 256*4);
      memset(OBJWindow[CurUnit->Num], 0, 256);
  
-@@ -11739,18 +11777,38 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11709,7 +12039,8 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+     }
+     if (!(CurUnit->DispCnt & 0x1000)) return;
+ 
+-    if (CurUnit->Num == 0)
++    if (OnLineThread) {}
++    else if (CurUnit->Num == 0)
+     {
+         auto objDirty = GPU.VRAMDirty_AOBJ.DeriveState(GPU.VRAMMap_AOBJ, GPU);
+         if (UseFaithfulVulkan2D()) AcumularFielDirty(FaithfulDirty.AOBJ, objDirty);
+@@ -11722,7 +12053,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+         GPU.MakeVRAMFlat_BOBJCoherent(objDirty);
+     }
+ 
+-    u16* oam = (u16*)&GPU.OAM[CurUnit->Num ? 0x400 : 0];
++    u16* oam = (u16*)&LineOAM[CurUnit->Num ? 0x400 : 0];
+ 
+     const s32 spritewidth[16] =
+     {
+@@ -11739,18 +12070,38 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
          64, 32, 64, 8
      };
  
@@ -276,7 +866,7 @@ index f89b808..1470adb 100644
              if (renderer2dDebugControlsActive
                  && !Renderer2DDebugShouldDrawObject(CurUnit->Num, static_cast<u32>(sprnum), attrib))
                  continue;
-@@ -11795,6 +11853,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11795,6 +12146,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
                      faithfulObjTagAddressResolver);
  
                  NumSprites[CurUnit->Num]++;
@@ -284,7 +874,7 @@ index f89b808..1470adb 100644
              }
              else
              {
-@@ -11819,6 +11878,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11819,6 +12171,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
                      faithfulObjTagAddressResolver);
  
                  NumSprites[CurUnit->Num]++;
@@ -292,11 +882,56 @@ index f89b808..1470adb 100644
              }
          }
      }
+@@ -11845,7 +12198,7 @@ void SoftRenderer::DrawSprite_Rotscale(
+     u32 width, u32 height, s32 xpos, s32 ypos,
+     FaithfulVramCaptureTagAddressResolver& tagAddressResolver)
+ {
+-    u16* oam = (u16*)&GPU.OAM[CurUnit->Num ? 0x400 : 0];
++    u16* oam = (u16*)&LineOAM[CurUnit->Num ? 0x400 : 0];
+     u16* attrib = &oam[num * 4];
+     u16* rotparams = &oam[(((attrib[1] >> 9) & 0x1F) * 16) + 3];
+ 
+@@ -12136,7 +12489,7 @@ void SoftRenderer::DrawSprite_Normal(
+     u32 num, u32 width, u32 height, s32 xpos, s32 ypos,
+     FaithfulVramCaptureTagAddressResolver& tagAddressResolver)
+ {
+-    u16* oam = (u16*)&GPU.OAM[CurUnit->Num ? 0x400 : 0];
++    u16* oam = (u16*)&LineOAM[CurUnit->Num ? 0x400 : 0];
+     u16* attrib = &oam[num * 4];
+ 
+     u32 pixelattr = ((attrib[2] & 0x0C00) << 6) | 0xC0000;
 diff --git a/src/GPU2D_Soft.h b/src/GPU2D_Soft.h
-index 1e99b9a..7f6ab62 100644
+index 1e99b9a..500eef8 100644
 --- a/src/GPU2D_Soft.h
 +++ b/src/GPU2D_Soft.h
-@@ -718,7 +718,7 @@ private:
+@@ -499,6 +499,8 @@ public:
+     void DrawScanline(u32 line, Unit* unit) override;
+     void DrawSprites(u32 line, Unit* unit) override;
+     void VBlankEnd(Unit* unitA, Unit* unitB) override;
++    void Sync() noexcept override;
++    bool Ready() noexcept override;
+     void ResetFrameskipState() noexcept override
+     {
+         FrameskipCapturaSuprimidaFrame = false;
+@@ -662,6 +664,17 @@ public:
+     virtual void SeedStructuredVulkan2DCaptureBanksFromVram();
+     virtual void SwapStructuredVulkan2DBuffers() noexcept;
+ private:
++    struct LineThread; // draws lines on another thread
++    std::unique_ptr<LineThread> Lines;
++    bool ThreadWanted = false;    // the setting, looked at once a frame
++    bool ThreadLines() const noexcept;
++    void PrepareHere(u32 num) noexcept;
++
++    bool OnLineThread = false;    // this renderer is the thread's own
++    u32 LineVCount = 0, LineXPos = 0;
++    u8* LinePalette = nullptr;    // the game's, or a copy from when the line was handed over
++    u8* LineOAM = nullptr;
++
+     class IVulkan2DPipelineStrategy;
+     class ActiveVulkan2DPipelineStrategy;
+ 
+@@ -718,7 +731,7 @@ private:
  
      alignas(8) u8 WindowMask[256];
  
@@ -305,7 +940,7 @@ index 1e99b9a..7f6ab62 100644
      alignas(8) u8 OBJWindow[2][256];
      std::array<ObjCaptureIdentityTag, 2 * kStructuredScreenWidth> OBJLineCaptureIdentity {};
      std::array<bool, 2> OBJLineCaptureIdentityAvailable {};
-@@ -742,7 +742,8 @@ private:
+@@ -742,7 +755,8 @@ private:
      u8 FaithfulUniformScanoutProbeFirstReject = 0u;
      u32 CurrentSpriteRenderLine = kStructuredScreenHeight;
  
@@ -450,6 +1085,110 @@ index bc89864..8a9424f 100644
      void Run() noexcept;
      void CheckFIFOIRQ() noexcept;
      void CheckFIFODMA() noexcept;
+diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
+index 9038c15..1186029 100644
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -351,8 +351,9 @@ std::unique_ptr<GLRenderer> GLRenderer::New() noexcept
+     glGenFramebuffers(1, &result->DownscaleFramebuffer);
+ 
+     // color buffers
+-    glGenTextures(1, &result->ColorBufferTex);
+-    SetupDefaultTexParams(result->ColorBufferTex);
++    glGenTextures(2, result->ColorBufferTex);
++    for (GLuint tex : result->ColorBufferTex)
++        SetupDefaultTexParams(tex);
+ 
+     // depth/stencil buffer
+     glGenTextures(1, &result->DepthBufferTex);
+@@ -407,7 +408,7 @@ GLRenderer::~GLRenderer()
+ 
+     glDeleteFramebuffers(1, &MainFramebuffer);
+     glDeleteFramebuffers(1, &DownscaleFramebuffer);
+-    glDeleteTextures(1, &ColorBufferTex);
++    glDeleteTextures(2, ColorBufferTex);
+     glDeleteTextures(1, &DepthBufferTex);
+     glDeleteTextures(1, &AttrBufferTex);
+     glDeleteTextures(1, &DownScaleBufferTex);
+@@ -485,8 +486,12 @@ void GLRenderer::SetRenderSettings(bool betterpolygons, int scale, int viewWidth
+     ScreenW = viewWidth * scale;
+     ScreenH = 192 * scale;
+ 
+-    glBindTexture(GL_TEXTURE_2D, ColorBufferTex);
+-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ScreenW, ScreenH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++    for (GLuint tex : ColorBufferTex)
++    {
++        glBindTexture(GL_TEXTURE_2D, tex);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ScreenW, ScreenH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++    }
++    ShowLastColor = false;
+ 
+     glBindTexture(GL_TEXTURE_2D, DepthBufferTex);
+     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, ScreenW, ScreenH, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+@@ -499,7 +504,7 @@ void GLRenderer::SetRenderSettings(bool betterpolygons, int scale, int viewWidth
+     GLenum fbassign[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+ 
+     glBindFramebuffer(GL_FRAMEBUFFER, MainFramebuffer);
+-    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, ColorBufferTex, 0);
++    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, ColorBufferTex[CurColor], 0);
+     glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, DepthBufferTex, 0);
+     glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, AttrBufferTex, 0);
+     glDrawBuffers(2, fbassign);
+@@ -1296,6 +1301,12 @@ void GLRenderer::RenderFrame(GPU& gpu)
+ 
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
++    if (gpu.BlitPending && !ShowLastColor)
++    {
++        CurColor ^= 1;
++        ShowLastColor = true;
++        glFramebufferTexture(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, ColorBufferTex[CurColor], 0);
++    }
+ 
+     ShaderConfig.uScreenSize[0] = ScreenW;
+     ShaderConfig.uScreenSize[1] = ScreenH;
+@@ -1556,7 +1567,8 @@ u32* GLRenderer::GetLine(int line)
+ 
+ void GLRenderer::SetupAccelFrame()
+ {
+-    glBindTexture(GL_TEXTURE_2D, ColorBufferTex);
++    glBindTexture(GL_TEXTURE_2D, ColorBufferTex[ShowLastColor ? CurColor ^ 1 : CurColor]);
++    ShowLastColor = false;
+ }
+ 
+ std::vector<u32> GLRenderer::CaptureColorTargetForDebug()
+diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
+index 656b85b..1d1201e 100644
+--- a/src/GPU3D_OpenGL.h
++++ b/src/GPU3D_OpenGL.h
+@@ -179,7 +179,11 @@ private:
+     bool Debug3dClearMagenta {};
+     int ScreenW {}, ScreenH {};
+ 
+-    GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
++    // Two pictures: the next one can start while the last one still waits for its 2D
++    GLuint ColorBufferTex[2] {};
++    u32 CurColor = 0;
++    bool ShowLastColor = false;
++    GLuint DepthBufferTex {}, AttrBufferTex {};
+     GLuint DownScaleBufferTex {};
+     GLuint PixelbufferID {};
+ 
+diff --git a/src/GPU_OpenGL.cpp b/src/GPU_OpenGL.cpp
+index 80bf55b..c9a0c7d 100644
+--- a/src/GPU_OpenGL.cpp
++++ b/src/GPU_OpenGL.cpp
+@@ -276,8 +276,8 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+ 
+     // Same rule as desktop WideMelon: only widen frames where engine A shows
+     // 3D on BG0 on the top screen. Everything else gets black wings.
+-    const GPU2D::Unit& unitA = gpu.GPU2D_A;
+-    const bool engineAOnTop = (gpu.SwapSelladoBuffer[backbuf] & 1u) != 0;
++    const auto& unitA = gpu.AtVBlank;
++    const bool engineAOnTop = (unitA.Swap & 1u) != 0;
+     const bool wideScene = ViewWidth != 256
+         && engineAOnTop
+         && unitA.Enabled
 diff --git a/src/NDS.cpp b/src/NDS.cpp
 index 11be45f..e582a91 100644
 --- a/src/NDS.cpp
@@ -682,10 +1421,10 @@ index 71a2ca1..cf324cb 100644
      void CheckKeyIRQ(u32 cpu, u32 oldkey, u32 newkey);
      void Reschedule(u64 target);
 diff --git a/src/Platform.h b/src/Platform.h
-index c83a007..07a7b0c 100644
+index c83a007..657a7d9 100644
 --- a/src/Platform.h
 +++ b/src/Platform.h
-@@ -468,6 +468,17 @@ void DynamicLibrary_Unload(DynamicLibrary* lib);
+@@ -468,6 +468,20 @@ void DynamicLibrary_Unload(DynamicLibrary* lib);
   * @return A pointer to the loaded function, or \c nullptr if the function could not be loaded.
   */
  void* DynamicLibrary_LoadFunction(DynamicLibrary* lib, const char* name);
@@ -700,6 +1439,9 @@ index c83a007..07a7b0c 100644
 +/// How many times its own clock a DS's ARM9 is to run at, 1, 2 or 4, while the display refreshes
 +/// `refresh` times as often as a DS's. Asked every frame.
 +u32 RequestedARM9Speed(u32 refresh);
++
++// Whether the 2D may be drawn on another thread.
++bool Wants2DThread();
  }
  
  }
@@ -737,3 +1479,18 @@ index 1890e87..623066b 100644
      Platform::Mutex_Free(AudioLock);
      AudioLock = nullptr;
      blip_delete(BlipLeft);
+diff --git a/src/Wifi.cpp b/src/Wifi.cpp
+index a054928..aafba50 100644
+--- a/src/Wifi.cpp
++++ b/src/Wifi.cpp
+@@ -393,7 +393,9 @@ void Wifi::SetIRQ13()
+ {
+     SetIRQ(13);
+ 
+-    if ((IOPORT(W_ModeWEP) & 0x7) != 3)
++    // only in the automatic power saving mode (0): programs that turn power saving off (mode 2) do not
++    // expect this and never wake the transceiver up again, about 67 s after starting it (melonDS 10a173b5)
++    if ((IOPORT(W_ModeWEP) & 0x7) == 0)
+     {
+         if (!(IOPORT(W_PowerTX) & (1<<1)))
+         {

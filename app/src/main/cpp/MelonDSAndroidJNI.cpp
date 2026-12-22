@@ -10,6 +10,7 @@ namespace melonDS::Platform
 {
 extern std::atomic<u32> CurrentDisplayRefresh;
 extern std::atomic<u32> ARM9SpeedSetting;
+extern std::atomic<bool> Threaded2DSetting;
 }
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -3019,6 +3020,12 @@ JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_setArm9Speed(JNIEnv* env, jobject thiz, jint speed)
 {
     melonDS::Platform::ARM9SpeedSetting.store(speed, std::memory_order_relaxed);
+}
+
+JNIEXPORT void JNICALL
+Java_me_magnum_melonds_MelonEmulator_setThreaded2D(JNIEnv* env, jobject thiz, jboolean enabled)
+{
+    melonDS::Platform::Threaded2DSetting.store(enabled, std::memory_order_relaxed);
 }
 
 JNIEXPORT void JNICALL

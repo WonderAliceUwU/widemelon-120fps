@@ -419,6 +419,10 @@ class SharedPreferencesSettingsRepository(
         return getOrCreatePreferenceSharedFlow("arm9_speed") { preferences.getString("arm9_speed", "0")?.toIntOrNull() ?: 0 }
     }
 
+    override fun observeThreaded2D(): Flow<Boolean> {
+        return getOrCreatePreferenceSharedFlow("threaded_2d") { preferences.getBoolean("threaded_2d", true) }
+    }
+
     override fun getFrameskipConfiguration(): FrameskipConfiguration {
 
         if (isVulkanDrsActive()) {

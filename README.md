@@ -2,15 +2,52 @@
   <img src="app/src/main/res/drawable-nodpi/watermelon_icon_default.png" width="140" alt="WideMelon">
 </p>
 
-<h1 align="center">WideMelon for Android</h1>
+<h1 align="center">WideMelon 120</h1>
 
 <p align="center">
-  Play DS games without the black bars.
+  WideMelon for Android, with DS games at a real 120 frames a second.
   <br>
-  <a href="https://github.com/pruefsumme/widemelon-android/releases/latest">Download</a> ·
-  <a href="https://github.com/pruefsumme/widemelon-android/releases/tag/nightly">Nightly</a> ·
-  <a href="https://github.com/pruefsumme/widemelon">Desktop version</a>
+  <a href="docs/refresh-120hz.md">How it works and measurements</a> ·
+  <a href="https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps">Game patches</a> ·
+  <a href="https://github.com/pruefsumme/widemelon-android">Original WideMelon</a>
 </p>
+
+This is an unofficial fork of [WideMelon for Android](https://github.com/pruefsumme/widemelon-android) by pruefsumme.
+Please don't report problems with it there.
+
+## What this fork adds
+
+- **Real 120 Hz.** The emulated DS screen can refresh 120 times a second. No frames are generated: the game itself
+  draws them.
+- **Only where a patch asks for it.** A game needs a 120 fps patch. Without one it plays as always, and a patched game
+  goes back to its own speed in the scenes the patch does not cover, such as menus or battles.
+- **DS processor speed.** *Settings › System › DS processor speed*: x1, x2, x4 or automatic, which is the default and
+  uses x4 at 120 Hz.
+- **A faster core.** Less work for the same picture in the 2D layers and the geometry engine, and a build guided by a
+  profile recorded from eight games. On a computer the core needs 14 to 33 % less processor time than before the last
+  round of changes.
+- **The 2D on another core.** With OpenGL, a second processor core draws the 2D layers, which leaves the main one more
+  time for the game. *Settings › System › Draw 2D on another core* turns it off.
+- **A build for the Retroid Pocket Duo**, next to the general one.
+
+On a Retroid Pocket Duo, Spider-Man: Web of Shadows with its 120 fps patch reaches 120 in the normal performance mode
+standing still, with OpenGL. Busier scenes have not been measured and can drop below. No other device has been tried.
+
+### Getting it
+
+There is no download yet: [build it](docs/refresh-120hz.md#building). It installs next to WideMelon as "WideMelon 120"
+(`io.github.pruefsumme.widemelon.p120`).
+
+You also need a screen that runs at 120 Hz and a patch for your game. The one for Pokémon SoulSilver (USA) is in
+[`mods/soulsilver-120`](mods/soulsilver-120); the patches are developed in
+[ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps). Turn on either the 60 or the 120 fps codes
+of a game, never both.
+
+---
+
+# About WideMelon
+
+From here on this is the original README. Its downloads and package names are those of the original app, not of this fork.
 
 WideMelon draws the 3D in DS games wider, so the top screen fills your display instead of sitting in a 4:3 box. Menus,
 text and the HUD keep their normal size. No widescreen cheats or patches needed.

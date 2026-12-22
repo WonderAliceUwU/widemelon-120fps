@@ -77,6 +77,13 @@ u32 RequestedARM9Speed(u32 refresh)
     return refresh == 2 ? 4 : 2;
 }
 
+std::atomic<bool> Threaded2DSetting{true};
+
+bool Wants2DThread()
+{
+    return Threaded2DSetting.load(std::memory_order_relaxed);
+}
+
     typedef struct
     {
         int val;
