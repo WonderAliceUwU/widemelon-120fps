@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -86,9 +87,15 @@ class CheatsViewModel @Inject constructor(
                     }
                 } else {
                     emit(CheatsScreenUiState.Loading())
-                    cheatsRepository.getAllGameCheats(it)
-                        .map { CheatsScreenUiState.Ready(it) }
-                        .collect(this)
+                    combine(cheatsRepository.getAllGameCheats(it), modifiedCheatSet) { folders, modifiedCheats ->
+                        // Show the changes that are not saved yet
+                        val modifiedStatus = modifiedCheats.associate { it.id to it.enabled }
+                        CheatsScreenUiState.Ready(
+                            folders.map { folder ->
+                                folder.copy(cheats = folder.cheats.map { it.copy(enabled = modifiedStatus[it.id] ?: it.enabled) })
+                            }
+                        )
+                    }.collect(this)
                 }
             }
         }.shareIn(viewModelScope, started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 1000L), replay = 1)
@@ -217,20 +224,29 @@ class CheatsViewModel @Inject constructor(
     }
 
     fun toggleCheat(cheat: Cheat) {
+        setCheatsEnabled(listOf(cheat), !cheat.enabled)
+    }
+
+    fun setFolderEnabled(folder: CheatFolder, enabled: Boolean) {
+        setCheatsEnabled(folder.cheats.filter { it.enabled != enabled }, enabled)
+    }
+
+    private fun setCheatsEnabled(cheats: List<Cheat>, enabled: Boolean) {
         if (committingCheatsChangesState.value) {
             // Already commiting changes. Cannot modify cheats now
             return
         }
 
         modifiedCheatSet.update {
-            val cheatIndex = it.indexOfFirst { it.id == cheat.id }
-            val updatedCheat = cheat.copy(enabled = !cheat.enabled)
-
             it.toMutableList().apply {
-                if (cheatIndex >= 0) {
-                    this[cheatIndex] = updatedCheat
-                } else {
-                    add(updatedCheat)
+                cheats.forEach { cheat ->
+                    val cheatIndex = indexOfFirst { it.id == cheat.id }
+                    val updatedCheat = cheat.copy(enabled = enabled)
+                    if (cheatIndex >= 0) {
+                        this[cheatIndex] = updatedCheat
+                    } else {
+                        add(updatedCheat)
+                    }
                 }
             }.also {
                 savedStateHandle[KEY_MODIFIED_CHEATS] = it.map { CheatParcelable.fromCheat(it) }

@@ -223,6 +223,7 @@ fun CheatsScreen(
                     contentPadding = padding,
                     folders = folders,
                     onFolderClick = { viewModel.setSelectedFolder(it) },
+                    onFolderEnabledChange = viewModel::setFolderEnabled,
                     onAddFolder = { viewModel.addFolder(it) },
                 )
             }

@@ -37,6 +37,7 @@ fun FolderListScreen(
     contentPadding: PaddingValues,
     folders: CheatsScreenUiState<List<CheatFolder>>,
     onFolderClick: (CheatFolder) -> Unit,
+    onFolderEnabledChange: (CheatFolder, Boolean) -> Unit,
     onAddFolder: (String) -> Unit,
 ) {
     when (folders) {
@@ -46,6 +47,7 @@ fun FolderListScreen(
             contentPadding = contentPadding,
             folders = folders.data,
             onFolderClick = onFolderClick,
+            onFolderEnabledChange = onFolderEnabledChange,
             onAddFolder = onAddFolder,
         )
     }
@@ -57,6 +59,7 @@ private fun List(
     contentPadding: PaddingValues,
     folders: List<CheatFolder>,
     onFolderClick: (CheatFolder) -> Unit,
+    onFolderEnabledChange: (CheatFolder, Boolean) -> Unit,
     onAddFolder: (String) -> Unit,
 ) {
     val newFolderDialogState = rememberTextInputDialogState()
@@ -85,6 +88,7 @@ private fun List(
                         modifier = Modifier.fillMaxWidth(),
                         folder = it,
                         onClick = { onFolderClick(it) },
+                        onEnabledChange = { enabled -> onFolderEnabledChange(it, enabled) },
                     )
                 }
             }

@@ -28,6 +28,8 @@ Please don't report problems with it there.
   round of changes.
 - **The 2D on another core.** With OpenGL, a second processor core draws the 2D layers, which leaves the main one more
   time for the game. *Settings › System › Draw 2D on another core* turns it off.
+- **Whole cheat folders at once.** A switch on each folder turns all its cheats on or off, as a 120 fps patch can have
+  dozens of parts.
 - **A build for the Retroid Pocket Duo**, next to the general one.
 
 On a Retroid Pocket Duo, Spider-Man: Web of Shadows with its 120 fps patch reaches 120 in the normal performance mode
@@ -38,10 +40,11 @@ standing still, with OpenGL. Busier scenes have not been measured and can drop b
 There is no download yet: [build it](docs/refresh-120hz.md#building). It installs next to WideMelon as "WideMelon 120"
 (`io.github.pruefsumme.widemelon.p120`).
 
-You also need a screen that runs at 120 Hz and a patch for your game. The one for Pokémon SoulSilver (USA) is in
-[`mods/soulsilver-120`](mods/soulsilver-120); the patches are developed in
-[ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps). Turn on either the 60 or the 120 fps codes
-of a game, never both.
+You also need a screen that runs at 120 Hz and a patch for your game. There are eight so far, all work in progress:
+Pokémon Black, White 2, Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows, Spider-Man 3, Spider-Man: Friend
+or Foe, and Sonic Chronicles. Get them, with the progress of each, in
+[ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats). Turn on either the 60 or the 120 fps
+codes of a game, never both.
 
 ---
 

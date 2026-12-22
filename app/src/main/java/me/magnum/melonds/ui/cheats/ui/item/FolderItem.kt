@@ -5,13 +5,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
@@ -24,12 +27,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.magnum.melonds.R
 import me.magnum.melonds.domain.model.CheatFolder
 import me.magnum.melonds.ui.common.MelonPreviewSet
+import me.magnum.melonds.ui.common.WatermelonSwitch
 import me.magnum.melonds.ui.theme.MelonTheme
 import me.magnum.melonds.ui.theme.watermelon
 
@@ -38,17 +50,27 @@ fun FolderItem(
     modifier: Modifier,
     folder: CheatFolder,
     onClick: () -> Unit,
+    onEnabledChange: (Boolean) -> Unit,
 ) {
     val colors = watermelon
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(13.dp)
+    val (mainFocusRequester, switchFocusRequester) = remember { FocusRequester.createRefs() }
+    val switchInteractionSource = remember { MutableInteractionSource() }
+    val isSwitchFocused by switchInteractionSource.collectIsFocusedAsState()
+    val switchShape = RoundedCornerShape(17.dp)
+    val enabledCount = folder.cheats.count { it.enabled }
+    val allEnabled = enabledCount == folder.cheats.size
+    val switchDescription = stringResource(R.string.enable_all_cheats_in_folder, folder.name)
 
     Row(
         modifier = modifier
             .clip(shape)
             .background(if (isFocused) colors.surface3 else colors.surface2)
             .let { if (isFocused) it.border(2.dp, colors.red, shape) else it }
+            .focusRequester(mainFocusRequester)
+            .focusProperties { if (folder.cheats.isNotEmpty()) end = switchFocusRequester }
             .clickable(interactionSource = interactionSource, indication = null) { onClick() }
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -68,15 +90,48 @@ fun FolderItem(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Text(
+        Column(
             modifier = Modifier.weight(1f),
-            text = folder.name,
-            color = colors.text,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = folder.name,
+                color = colors.text,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (folder.cheats.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.enabled_cheats_in_folder, enabledCount, folder.cheats.size),
+                    color = if (enabledCount > 0) colors.green else colors.text3,
+                    fontSize = 11.5.sp,
+                )
+            }
+        }
+        if (folder.cheats.isNotEmpty()) {
+            // Turns on every cheat in the folder, or all of them off if they are all on
+            Box(
+                modifier = Modifier
+                    .clip(switchShape)
+                    .let { if (isSwitchFocused) it.border(2.dp, colors.red, switchShape) else it }
+                    .focusRequester(switchFocusRequester)
+                    .focusProperties { start = mainFocusRequester }
+                    .toggleable(
+                        value = allEnabled,
+                        interactionSource = switchInteractionSource,
+                        indication = null,
+                        role = Role.Switch,
+                        onValueChange = onEnabledChange,
+                    )
+                    .semantics { contentDescription = switchDescription }
+                    .padding(5.dp),
+            ) {
+                WatermelonSwitch(checked = allEnabled, onCheckedChange = null)
+            }
+            Spacer(Modifier.width(6.dp))
+        }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -94,6 +149,7 @@ private fun PreviewFolderItem() {
             modifier = Modifier.fillMaxWidth(),
             folder = CheatFolder(0, "Some random cheats", emptyList()),
             onClick = { },
+            onEnabledChange = { },
         )
     }
 }
