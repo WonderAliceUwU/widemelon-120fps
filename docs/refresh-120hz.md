@@ -216,5 +216,7 @@ Checked on the Mac, with Sonic Rush (its patch asks for it in the acts):
 Loading a state inside an act shows one picture (1/120 s) out of place, until the game asks again. After a change of layout what
 the game itself moves to the edge arrives a few pictures later than the sides.
 
-Not done or not checked: a real device, hybrid layouts (only `Wide2DLayoutTest`), Vulkan and the software renderer (the register reads 0), and pictures wider than
+Played on a Retroid Pocket Duo with Sonic Rush (top screen wide, bottom one 4:3), by eye: no figures from there.
+
+Not done or not checked: hybrid layouts (only `Wide2DLayoutTest`), Vulkan and the software renderer (the register reads 0), and pictures wider than
 16:9, where the game decides (Sonic Rush stays at its normal width).

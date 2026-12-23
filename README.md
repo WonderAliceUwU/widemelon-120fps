@@ -5,10 +5,10 @@
 <h1 align="center">WideMelon 120</h1>
 
 <p align="center">
-  WideMelon for Android, with DS games at a real 120 frames a second.
+  WideMelon for Android, with DS games at a real 120 frames a second and 2D games in widescreen too.
   <br>
   <a href="docs/refresh-120hz.md">How it works and measurements</a> ·
-  <a href="https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps">Game patches</a> ·
+  <a href="https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps">120 fps and widescreen patches</a> ·
   <a href="https://github.com/pruefsumme/widemelon-android">Original WideMelon</a>
 </p>
 
@@ -20,6 +20,12 @@ Please don't report problems with it there.
   <br>
   <sub>Left: the original 4:3 picture. Right: widescreen, with the HUD at the sides.<br>
   Pokémon White 2, Pokémon Black, Spider-Man: Web of Shadows, Ultimate Spider-Man and Mario Kart DS, at 4x resolution in an Android emulator</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/sonic-rush-widescreen.png" width="860" alt="Three moments of Sonic Rush, twice each: on the left the original picture with black bars, on the right a wider one that shows more of the level at both sides">
+  <br>
+  <sub>Sonic Rush, the same moment of the same run. Left: the original. Right: the game draws more level at both sides</sub>
 </p>
 
 ## What this fork adds
@@ -42,6 +48,10 @@ Please don't report problems with it there.
 - **HUD at the sides in widescreen.** Life bars, scores and icons move to the sides of the wide picture, and dialogs stay
   in the middle. It works from the picture, not from a list of games. *Settings › WideMelon › Move the HUD to the sides*
   turns it off. It stays put where the scenery is a flat 4:3 picture, as in the battles of Pokémon Platinum.
+- **2D games in widescreen.** WideMelon widens 3D scenes; here a 2D game can fill the screen too. A
+  [patch](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats) makes the game draw more of its level, so nothing is
+  stretched. Sonic Rush is the first one. Each screen gets wider only where it has room: with a 4:3 second display, the bottom
+  one stays as the original. It needs OpenGL. [How it works](docs/refresh-120hz.md#2d-games-in-widescreen-more-picture-at-the-sides).
 - **Whole cheat folders at once.** A switch on each folder turns all its cheats on or off, as a 120 fps patch can have
   dozens of parts.
 - **A build for the Retroid Pocket Duo**, next to the general one.
@@ -54,9 +64,9 @@ standing still, with OpenGL. Busier scenes have not been measured and can drop b
 There is no download yet: [build it](docs/refresh-120hz.md#building). It installs next to WideMelon as "WideMelon 120"
 (`io.github.pruefsumme.widemelon.p120`).
 
-You also need a screen that runs at 120 Hz and a patch for your game. There are ten so far, all work in progress:
+You also need a screen that runs at 120 Hz and a patch for your game. There are eleven so far, all work in progress:
 Pokémon Black and White 2 (overworld and battles), Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows,
-Spider-Man 3, Spider-Man: Friend or Foe, Ultimate Spider-Man, Mario Kart DS, and Sonic Chronicles. Get them, with the progress of each, in
+Spider-Man 3, Spider-Man: Friend or Foe, Ultimate Spider-Man, Mario Kart DS, Sonic Rush, and Sonic Chronicles. Get them, with the progress of each and the widescreen codes for Sonic Rush, in
 [ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats). Turn on either the 60 or the 120 fps
 codes of a game, never both.
 
@@ -99,7 +109,7 @@ Everything widescreen related is in *Settings › WideMelon*, and in game under 
   in or flicker. If a game looks wrong, turn widescreen off for it.
 - **Photosensitivity warning:** flicker can trigger seizures in people with photosensitive epilepsy. If a game
   flickers, turn widescreen off.
-- Scenes without any 3D keep black bars, there's nothing to widen.
+- Scenes without any 3D keep black bars, there's nothing to widen. (In this fork, a patched 2D game can fill them.)
 - Hardcore RetroAchievements always runs at the normal width so it stays fair.
 
 Everything else from WatermelonDS is still here: RetroAchievements, shaders, the layout editor, DSiWare and more.
