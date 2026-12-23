@@ -125,7 +125,6 @@ struct FrameQueueStats
 };
 
 struct Frame {
-    bool wide2D{}; // both screens go past 256 pixels (melonDS::GPU::Wide2D)
     FrameBackend backend{FrameBackend::OpenGlTexture};
     GLuint frameTexture{};
     u32 width{};

@@ -227,7 +227,7 @@ jmethodID getOrInitFrameRenderMethodId(JNIEnv* env, jobject callbackObject)
     if (frameRenderCallbackClass == nullptr)
         return nullptr;
 
-    frameRenderMethodId = env->GetMethodID(frameRenderCallbackClass, "renderFrame", "(ZIIZ)V");
+    frameRenderMethodId = env->GetMethodID(frameRenderCallbackClass, "renderFrame", "(ZII)V");
     return frameRenderMethodId;
 }
 
@@ -1796,7 +1796,7 @@ Java_me_magnum_melonds_MelonEmulator_presentFrame(JNIEnv* env, jobject thiz, jlo
                 static_cast<unsigned>(presentationFrame->backend),
                 static_cast<unsigned>(MelonDSAndroid::getCurrentRenderer())
             );
-            env->CallVoidMethod(renderFrameCallback, renderMethod, false, 0, 256, false);
+            env->CallVoidMethod(renderFrameCallback, renderMethod, false, 0, 256);
             return;
         }
 
@@ -1823,15 +1823,14 @@ Java_me_magnum_melonds_MelonEmulator_presentFrame(JNIEnv* env, jobject thiz, jlo
             renderMethod,
             true,
             static_cast<jint>(textureToPresent),
-            viewWidth,
-            static_cast<jboolean>(presentationFrame->wide2D)
+            viewWidth
         );
         EGLSyncKHR presentFence = eglCreateSyncKHR(currentDisplay, EGL_SYNC_FENCE_KHR, nullptr);
         presentationFrame->presentFence = presentFence;
     }
     else
     {
-        env->CallVoidMethod(renderFrameCallback, renderMethod, false, 0, 256, false);
+        env->CallVoidMethod(renderFrameCallback, renderMethod, false, 0, 256);
     }
 }
 

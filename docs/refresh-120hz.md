@@ -166,7 +166,7 @@ if its HUD was moved: at most 4 in a row.
 Checked on the Mac: Pokemon Black (battle), Spider-Man 3, Web of Shadows, Ultimate Spider-Man, Friend or Foe, Mario Kart DS and
 Pokemon Platinum in an Android emulator with OpenGL. Not checked on a device. It takes 0.03 to 0.12 ms a picture on the Mac.
 
-## 2D games in widescreen: more picture at the sides
+## 2D games in widescreen: more picture at the sides of the top screen
 
 The top screen's 3D can be drawn wider because its scene is there. A 2D picture ends at pixel 256, so only the game can say
 that there is more: a patch asks for it, and nothing changes for games that do not.
@@ -175,28 +175,32 @@ that there is more: a patch asks for it, and nothing changes for games that do n
 
 | | Bits | |
 |---|---|---|
-| read | | how many pixels more there are at each side (43 in 16:9). 0 without widescreen, on a DS, in another emulator, and with a renderer that does not show them (only OpenGL does) |
-| write | 0-7 | the same number to have both screens drawn that wide, else 0 |
+| read | | how many pixels more the top screen has at each side (43 in 16:9). 0 without widescreen, on a DS, in another emulator, and with a renderer that does not show them (only OpenGL does) |
+| write | 0-7 | the same number to have the top screen drawn that wide, else 0 |
 | | 8-15 | how many pixels to the left of the screen the map of an affine background (2 and 3) begins |
 | | 16-23 | how many rows of background 1's map hold a picture that ends at the sides of the screen: in the sides it is shown reflected |
 
 It counts from the next picture on. A reset or loading a state clears it.
 
-**Core.** Each line is drawn two more times, moved to the left and to the right, with the registers it had, and only as many
-columns as are shown (`SideStrips`, `DrawSides`, `GPU::SideFramebuffer`). The middle is the usual picture. Sprites with x past the
-screen show at the sides, so the game has to send them. With the 2D on another core the sides are drawn there too.
+A picture belongs to a screen, not to an engine: if the engines change places, the sides go with the one that is on top. The
+bottom screen is never wide, and the app draws it as always in every layout.
 
-**App.** The compositor puts the sides next to the picture, with the wide 3D where the 2D lets it through. The bottom screen's
-rectangle is widened too if it fits without covering the top one; touch stays as it was, on the middle part. The HUD finder below
-the 3D games' widescreen does nothing in these pictures.
+**Core.** Each line of the top screen is drawn two more times, moved to the left and to the right, with the registers it had, and
+only as many columns as are shown (`SideStrips`, `DrawSides`, `GPU::SideFramebuffer`). The middle is the usual picture. Sprites
+with x past the screen show at the sides, so the game has to send them. With the 2D on another core the sides are drawn there too.
+The compositor puts them next to the picture, with the wide 3D where the 2D lets it through. The HUD finder of the 3D games'
+widescreen does nothing in these pictures.
 
 Checked on the Mac, with Sonic Rush (its patch asks for it in the acts):
 
-- Without a request, 598 pictures in each of six scenes of Sonic Rush are the same as before. Other games were not compared.
-- With sides, the same picture with the 2D on another core and without it (three acts).
-- In an Android emulator with OpenGL: both screens wide in the acts, on one display and with a second one; title and a boss as before.
-- Cost in Sonic Rush, ms per second of game (JIT, three acts): emulator thread 191-231 without sides and 196-233 with them, 2D thread
-  220-243 and 311-354 (+41 to +46 %).
+- Without a request nothing changes: the same 2D output as the core before this, with widescreen on, in six scenes of Sonic Rush,
+  Mario Kart DS (40 s, and 25 s with its 120 codes) and New Super Mario Bros. (40 s from power-on, menus included).
+- With sides, the same output with the 2D on another core and without it, also while the engines change places (five times).
+- In an Android emulator with OpenGL: the top screen wide in the acts, the bottom one 4:3 on a second display of 1280x960.
+- Cost in Sonic Rush, ms per second of game (JIT, three acts): emulator thread 94-123 without sides and 95-123 with them, 2D thread
+  129-140 and 143-167 (+11 to +20 %).
+
+Loading a state inside an act shows one picture (1/120 s) out of place, until the game asks again.
 
 Not done or not checked: a real device, Vulkan and the software renderer (the register reads 0), and pictures wider than
 16:9, where the game decides (Sonic Rush stays at its normal width).
