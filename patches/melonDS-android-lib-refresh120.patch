@@ -89,10 +89,18 @@ index ab40046..1a00ed6 100644
      ARM9Timestamp <<= ARM9ClockShift;
      ARM9Target    <<= ARM9ClockShift;
 diff --git a/src/GPU.cpp b/src/GPU.cpp
-index 046878e..0d03a12 100644
+index 046878e..ba8e68c 100644
 --- a/src/GPU.cpp
 +++ b/src/GPU.cpp
-@@ -42,8 +42,9 @@ namespace melonDS
+@@ -29,6 +29,7 @@
+ 
+ #include "GPU2D_Soft.h"
+ #include "GPU3D.h"
++#include "WideMelon.h"
+ #include "VulkanPerfStats.h"
+ 
+ namespace MelonDSAndroid
+@@ -42,8 +43,9 @@ namespace melonDS
  using Platform::Log;
  using Platform::LogLevel;
  
@@ -104,7 +112,7 @@ index 046878e..0d03a12 100644
  #define FRAME_CYCLES  (LINE_CYCLES * 263)
  
  enum
-@@ -1640,6 +1641,9 @@ void GPU::ResetVRAMCache() noexcept
+@@ -1640,6 +1642,9 @@ void GPU::ResetVRAMCache() noexcept
  
  void GPU::Reset() noexcept
  {
@@ -114,7 +122,7 @@ index 046878e..0d03a12 100644
      VCount = 0;
      NextVCount = -1;
      TotalScanlines = 0;
-@@ -1726,6 +1730,7 @@ void GPU::Reset() noexcept
+@@ -1726,6 +1731,7 @@ void GPU::Reset() noexcept
  
  void GPU::Stop() noexcept
  {
@@ -122,7 +130,7 @@ index 046878e..0d03a12 100644
      int fbsize;
      if (GPU3D.IsRendererAccelerated())
          fbsize = (256*3 + 1) * 192;
-@@ -1742,6 +1747,10 @@ void GPU::Stop() noexcept
+@@ -1742,6 +1748,10 @@ void GPU::Stop() noexcept
  
  void GPU::DoSavestate(Savestate* file) noexcept
  {
@@ -133,7 +141,7 @@ index 046878e..0d03a12 100644
      file->Section("GPUG");
  
      file->Var16(&VCount);
-@@ -1859,6 +1868,7 @@ void GPU::SetRenderer3D(std::unique_ptr<Renderer3D>&& renderer) noexcept
+@@ -1859,6 +1869,7 @@ void GPU::SetRenderer3D(std::unique_ptr<Renderer3D>&& renderer) noexcept
  
  void GPU::InitFramebuffers() noexcept
  {
@@ -141,17 +149,18 @@ index 046878e..0d03a12 100644
      int fbsize;
      if (GPU3D.IsRendererAccelerated())
          fbsize = (256*3 + 1) * 192;
-@@ -1875,6 +1885,9 @@ void GPU::InitFramebuffers() noexcept
+@@ -1875,6 +1886,10 @@ void GPU::InitFramebuffers() noexcept
      memset(Framebuffer[0][1].get(), 0, fbsize*4);
      memset(Framebuffer[1][1].get(), 0, fbsize*4);
  
-+    for (auto& strips : SideFramebuffer)
-+        strips = std::make_unique<u32[]>(fbsize * 2);
++    for (auto& buffer : SideFramebuffer)
++        for (auto& strips : buffer)
++            strips = std::make_unique<u32[]>(fbsize * 2);
 +
      AssignFramebuffers();
  }
  
-@@ -2002,10 +2015,10 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
+@@ -2002,10 +2017,10 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
      u8 oldcnt = VRAMCNT[bank];
      VRAMCNT[bank] = cnt;
  
@@ -164,7 +173,7 @@ index 046878e..0d03a12 100644
      if (LogVuelcoActivo())
          fprintf(stderr, "[vuelco] f=%u vc=%u VRAMCNT %c %02X->%02X\n",
                  sVuelcoFotograma, VCount, "ABCD"[bank], oldcnt, cnt);
-@@ -2435,14 +2448,21 @@ void GPU::DisplayFIFO(u32 x) noexcept
+@@ -2435,14 +2450,39 @@ void GPU::DisplayFIFO(u32 x) noexcept
      {
          // transfer the next 8 pixels
          NDS.CheckDMAs(0, 0x04);
@@ -177,17 +186,35 @@ index 046878e..0d03a12 100644
  
 +u32 GPU::WideSideAvailable() const noexcept
 +{
-+    return GPU3D.GetCurrentRenderer().ShowsWide2D() ? u32(GPU3D.GetViewWidth() - 256) / 2 : 0;
++    const u32 side = u32(WideRoomWidth - 256) / 2;
++    if (!GPU3D.GetCurrentRenderer().ShowsWide2D()) return 0;
++    return 0x400 | (WideRoomScreens && side && side <= 0xFF ? side | WideRoomScreens << 8 : 0);
 +}
++
++void GPU::SetWideRoom(int width, u32 screens) noexcept
++{
++    WideRoomWidth = WideMelon::SanitizeWidth(width);
++    WideRoomScreens = screens & 3;
++}
++
++u32 GPU::NextFrameWide2D() const noexcept
++{
++    const u32 room = WideSideAvailable();
++    if (!room) return 0;
++    const u32 screens = NextWide2D >> 24 & room >> 8 & 3;
++    const bool fits = screens && (NextWide2D & 0xFF) == (room & 0xFF);
++    return (NextWide2D & 0xFFFF00) | (fits ? (NextWide2D & 0xFF) | screens << 24 : 0);
++}
++
 +
  void GPU::StartFrame() noexcept
  {
-+    Wide2D = NextWide2D;
++    Wide2D = NextFrameWide2D();
 +
      // only run the display FIFO if needed:
      // * if it is used for display or capture
      // * if we have display FIFO DMA
-@@ -2539,8 +2559,18 @@ void GPU::StartHBlank(u32 line) noexcept
+@@ -2539,8 +2579,18 @@ void GPU::StartHBlank(u32 line) noexcept
          NDS.ScheduleEvent(Event_LCD, true, (LINE_CYCLES - HBLANK_CYCLES), LCD_FinishFrame, line+1);
  }
  
@@ -206,7 +233,7 @@ index 046878e..0d03a12 100644
      FrontBuffer = FrontBuffer ? 0 : 1;
      AssignFramebuffers();
  
-@@ -2628,9 +2658,12 @@ void GPU::StartScanline(u32 line) noexcept
+@@ -2628,9 +2678,12 @@ void GPU::StartScanline(u32 line) noexcept
          }
  
          if (RunFIFO)
@@ -220,7 +247,7 @@ index 046878e..0d03a12 100644
      if (VCount == 262)
      {
          // frame end
-@@ -2668,7 +2701,11 @@ void GPU::StartScanline(u32 line) noexcept
+@@ -2668,7 +2721,11 @@ void GPU::StartScanline(u32 line) noexcept
  
              // Need a better way to identify the openGL renderer in particular
              if (GPU3D.IsRendererAccelerated())
@@ -234,34 +261,50 @@ index 046878e..0d03a12 100644
      }
  
 diff --git a/src/GPU.h b/src/GPU.h
-index 3db5e3e..d09d764 100644
+index 3db5e3e..c2eae16 100644
 --- a/src/GPU.h
 +++ b/src/GPU.h
-@@ -759,6 +759,23 @@ public:
+@@ -759,6 +759,39 @@ public:
      int FrontBuffer = 0;
      std::unique_ptr<u32[]> Framebuffer[2][2] {};
  
-+    /// The top screen's 2D level wider than the display, for games that ask for it (see NDS::REG_WIDE_2D).
++    /// The 2D level of a screen wider than the display, for games that ask for it (see NDS::REG_WIDE_2D).
 +    /// Bits 0-7: pixels more at each side. Bits 8-15: how many pixels of the map of the affine
 +    /// backgrounds 2 and 3 come before what the display shows. Bits 16-23: how many rows of the map of
-+    /// background 1 have a picture that ends at the sides of the display. It changes between frames.
++    /// background 1 have a picture that ends at the sides of the display. Bits 24 and 25: the screens
++    /// (top, bottom) this is for. It changes between frames.
 +    u32 Wide2D = 0, NextWide2D = 0;
 +    [[nodiscard]] int WideSide() const noexcept { return int(Wide2D & 0xFF); }
-+    /// How many pixels more a game can show at each side now.
++    [[nodiscard]] u32 WideScreens() const noexcept { return Wide2D >> 24; }
++    /// Which screens (bit 0 top, bit 1 bottom) have room for a picture of that width where the frontend
++    /// shows them. It knows its layout, and can change this between any two frames.
++    void SetWideRoom(int width, u32 screens) noexcept;
++    int WideRoomWidth = 256;
++    u32 WideRoomScreens = 0;
++    /// How many pixels more a game can show at each side now (bits 0-7), and on which screens (8 and 9).
++    /// Bit 10: Wide2D works with this renderer, even if no screen has room now.
 +    [[nodiscard]] u32 WideSideAvailable() const noexcept;
-+    /// The two strips of the top screen (the bottom one is never wide): the left one and then the right
-+    /// one, each like a framebuffer whose lines begin with the strip.
-+    std::unique_ptr<u32[]> SideFramebuffer[2] {};
-+    /// Whether a line drawn there is the top screen's.
-+    [[nodiscard]] bool IsTop(const u32* line) const noexcept
++    /// What the game asked for, as far as there is room: Wide2D in the next frame. How its maps are laid out
++    /// holds without room too.
++    [[nodiscard]] u32 NextFrameWide2D() const noexcept;
++    /// The two strips of each screen: the left one and then the right one, each like a framebuffer whose
++    /// lines begin with the strip.
++    std::unique_ptr<u32[]> SideFramebuffer[2][2] {};
++    /// Where the strips of a line drawn there go, or null if its screen has no sides in this frame.
++    [[nodiscard]] u32* SidesOf(const u32* line) const noexcept
 +    {
-+        return line == Framebuffer[0][0].get() || line == Framebuffer[1][0].get();
++        if (Wide2D)
++            for (u32 b = 0; b < 2; b++)
++                for (u32 s = 0; s < 2; s++)
++                    if (line == Framebuffer[b][s].get())
++                        return (WideScreens() >> s & 1) ? SideFramebuffer[b][s].get() : nullptr;
++        return nullptr;
 +    }
 +
      GPU2D::Unit GPU2D_A;
      GPU2D::Unit GPU2D_B;
      melonDS::GPU3D GPU3D;
-@@ -966,8 +983,16 @@ private:
+@@ -966,8 +999,16 @@ private:
  
      std::unique_ptr<GPU2D::Renderer2D> GPU2D_Renderer = nullptr;
  
@@ -336,7 +379,7 @@ index 2dd0edf..abe268a 100644
          Framebuffer[1] = unitB;
          FramebufferRoute[0] = {};
 diff --git a/src/GPU2D_Soft.cpp b/src/GPU2D_Soft.cpp
-index f89b808..48bbc2a 100644
+index f89b808..712b6e0 100644
 --- a/src/GPU2D_Soft.cpp
 +++ b/src/GPU2D_Soft.cpp
 @@ -16,6 +16,10 @@
@@ -636,9 +679,9 @@ index f89b808..48bbc2a 100644
 +void SoftRenderer::DrawSides(u32 line, const u8* state, bool enabled, u32 num, bool sprites, const u32* dst)
 +{
 +    const int side = GPU.WideSide();
-+    if (!side || !GPU.IsTop(dst)) return;
++    u32* out = GPU.SidesOf(dst);
++    if (!out) return;
 +    if (!Sides) Sides = std::make_unique<SideStrips>(GPU);
-+    u32* out = GPU.SideFramebuffer[dst == GPU.Framebuffer[1][0].get()].get();
 +    const size_t size = 192 * (GPU.GPU3D.IsRendererAccelerated() ? 256*3 + 1 : 256);
 +    Unit& u = *Sides->U[num];
 +    for (u32 i = 0; i < 2; i++)
@@ -688,7 +731,7 @@ index f89b808..48bbc2a 100644
 +        NumSprites[num] = r.NumSprites[num];
 +        SpritePriorities[num] = r.SpritePriorities[num];
 +    }
-+    if (GPU.WideSide() && GPU.IsTop(Framebuffer[num]))
++    if (GPU.SidesOf(Framebuffer[num]))
 +    {
 +        alignas(8) u8 state[LineThread::Bytes];
 +        memcpy(state, reinterpret_cast<const u8*>(unit) + LineThread::First, LineThread::Bytes);
@@ -722,7 +765,7 @@ index f89b808..48bbc2a 100644
 +    else if (Lines)
 +        Lines->SpritesHere[num] = true;
 +    PrepareHere(num);
-+    if (GPU.WideSide() && GPU.IsTop(Framebuffer[num]))
++    if (GPU.SidesOf(Framebuffer[num]))
 +    {
 +        alignas(8) u8 state[LineThread::Bytes];
 +        memcpy(state, reinterpret_cast<const u8*>(unit) + LineThread::First, LineThread::Bytes);
@@ -1582,7 +1625,7 @@ index 656b85b..3e39fa2 100644
      GLuint PixelbufferID {};
  
 diff --git a/src/GPU_OpenGL.cpp b/src/GPU_OpenGL.cpp
-index 80bf55b..2636e00 100644
+index 80bf55b..be01779 100644
 --- a/src/GPU_OpenGL.cpp
 +++ b/src/GPU_OpenGL.cpp
 @@ -23,6 +23,8 @@
@@ -1594,12 +1637,13 @@ index 80bf55b..2636e00 100644
  #include "NDS.h"
  #include "GPU.h"
  #include "GPU3D_OpenGL.h"
-@@ -56,12 +58,15 @@ GLCompositor::GLCompositor(GLuint compShader) noexcept : CompShader(compShader)
+@@ -56,12 +58,16 @@ GLCompositor::GLCompositor(GLuint compShader) noexcept : CompShader(compShader)
      WideOffsetLoc = glGetUniformLocation(CompShader, "uWideOffset");
      WideSceneLoc = glGetUniformLocation(CompShader, "uWideScene");
      WideBrightnessLoc = glGetUniformLocation(CompShader, "uWideBrightness");
 +    WideHudLoc = glGetUniformLocation(CompShader, "uWideHud");
 +    Wide2DLoc = glGetUniformLocation(CompShader, "uWide2D");
++    Wide2DScreensLoc = glGetUniformLocation(CompShader, "uWide2DScreens");
  
      glUseProgram(CompShader);
      GLuint screenTextureUniform = glGetUniformLocation(CompShader, "ScreenTex");
@@ -1610,7 +1654,7 @@ index 80bf55b..2636e00 100644
  
      // all this mess is to prevent bleeding
  #define SETVERTEX(i, x, y, offset) \
-@@ -130,6 +135,7 @@ GLCompositor::~GLCompositor()
+@@ -130,6 +136,7 @@ GLCompositor::~GLCompositor()
  
      glDeleteFramebuffers(CompScreenOutputFB.size(), &CompScreenOutputFB[0]);
      glDeleteTextures(1, &CompScreenInputTex);
@@ -1618,12 +1662,13 @@ index 80bf55b..2636e00 100644
      glDeleteTextures(CompScreenOutputTex.size(), &CompScreenOutputTex[0]);
  
      glDeleteVertexArrays(1, &CompVertexArrayID);
-@@ -149,16 +155,21 @@ GLCompositor::GLCompositor(GLCompositor&& other) noexcept :
+@@ -149,16 +156,22 @@ GLCompositor::GLCompositor(GLCompositor&& other) noexcept :
      WideOffsetLoc(other.WideOffsetLoc),
      WideSceneLoc(other.WideSceneLoc),
      WideBrightnessLoc(other.WideBrightnessLoc),
 +    WideHudLoc(other.WideHudLoc),
 +    Wide2DLoc(other.Wide2DLoc),
++    Wide2DScreensLoc(other.Wide2DScreensLoc),
      CompVertices(other.CompVertices),
      CompShader(other.CompShader),
      CompVertexBufferID(other.CompVertexBufferID),
@@ -1640,16 +1685,17 @@ index 80bf55b..2636e00 100644
      other.CompScreenOutputTex = {};
      other.CompVertexArrayID = {};
      other.CompVertexBufferID = {};
-@@ -178,6 +189,8 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+@@ -178,6 +191,9 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
          WideOffsetLoc = other.WideOffsetLoc;
          WideSceneLoc = other.WideSceneLoc;
          WideBrightnessLoc = other.WideBrightnessLoc;
 +        WideHudLoc = other.WideHudLoc;
 +        Wide2DLoc = other.Wide2DLoc;
++        Wide2DScreensLoc = other.Wide2DScreensLoc;
          CompVertices = other.CompVertices;
  
          // Clean up these resources before overwriting them
-@@ -193,6 +206,10 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+@@ -193,6 +209,10 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
          glDeleteTextures(1, &CompScreenInputTex);
          CompScreenInputTex = other.CompScreenInputTex;
  
@@ -1660,7 +1706,7 @@ index 80bf55b..2636e00 100644
          glDeleteTextures(CompScreenOutputTex.size(), &CompScreenOutputTex[0]);
          CompScreenOutputTex = other.CompScreenOutputTex;
  
-@@ -201,6 +218,7 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+@@ -201,6 +221,7 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
  
          other.CompScreenOutputFB = {};
          other.CompScreenInputTex = {};
@@ -1668,7 +1714,7 @@ index 80bf55b..2636e00 100644
          other.CompScreenOutputTex = {};
          other.CompVertexArrayID = {};
          other.CompVertexBufferID = {};
-@@ -225,6 +243,7 @@ void GLCompositor::SetRenderSettings(int scale, int viewWidth) noexcept
+@@ -225,6 +246,7 @@ void GLCompositor::SetRenderSettings(int scale, int viewWidth) noexcept
      ViewWidth = viewWidth;
      ScreenW = viewWidth * scale;
      ScreenH = (384+2) * scale;
@@ -1676,22 +1722,27 @@ index 80bf55b..2636e00 100644
  
      for (int i = 0; i < 2; i++)
      {
-@@ -257,6 +276,36 @@ void GLCompositor::Stop(const GPU& gpu) noexcept
+@@ -257,6 +279,41 @@ void GLCompositor::Stop(const GPU& gpu) noexcept
      glBindFramebuffer(GL_FRAMEBUFFER, 0);
  }
  
-+// The top screen's strips in one small texture: what is drawn is much wider than what is shown.
++// The strips of both screens in one small texture: what is drawn is much wider than what is shown.
 +void GLCompositor::UploadSides(const GPU& gpu, int buffer, int side) noexcept
 +{
 +    constexpr int stride = 256*3 + 1;
 +    static thread_local std::vector<u32> packed;
-+    packed.resize(size_t(side) * 2 * 3 * 192);
-+    u32* out = packed.data();
-+    const u32* strips = gpu.SideFramebuffer[buffer].get();
-+    for (int y = 0; y < 192; y++)
-+        for (int part = 0; part < 3; part++)
-+            for (int right = 0; right < 2; right++, out += side)
-+                memcpy(out, strips + (right * 192 + y) * stride + part * 256, side * sizeof(u32));
++    const size_t size = size_t(side) * 2 * 3 * 192;
++    packed.resize(size * 2);
++    for (int screen = 0; screen < 2; screen++)
++    {
++        if (!(gpu.WideScreens() >> screen & 1)) continue;
++        u32* out = packed.data() + size * screen;
++        const u32* strips = gpu.SideFramebuffer[buffer][screen].get();
++        for (int y = 0; y < 192; y++)
++            for (int part = 0; part < 3; part++)
++                for (int right = 0; right < 2; right++, out += side)
++                    memcpy(out, strips + (right * 192 + y) * stride + part * 256, side * sizeof(u32));
++    }
 +
 +    if (!CompSideInputTex) glGenTextures(1, &CompSideInputTex);
 +    glActiveTexture(GL_TEXTURE2);
@@ -1703,17 +1754,17 @@ index 80bf55b..2636e00 100644
 +        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 +        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 +        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, side * 2 * 3, 192, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, packed.data());
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, side * 2 * 3, 384, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, packed.data());
 +    }
 +    else
-+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side * 2 * 3, 192, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, packed.data());
++        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side * 2 * 3, 384, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, packed.data());
 +    glActiveTexture(GL_TEXTURE0);
 +}
 +
  void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
  {
      int backbuf = gpu.FrontBuffer ^ 1;
-@@ -276,14 +325,19 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+@@ -276,14 +333,20 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
  
      // Same rule as desktop WideMelon: only widen frames where engine A shows
      // 3D on BG0 on the top screen. Everything else gets black wings.
@@ -1727,15 +1778,16 @@ index 80bf55b..2636e00 100644
          && (unitA.DispCnt & 0x10108) == 0x10108
          && !(unitA.DispCnt & 0x80);
  
-+    // A game that shows more of its 2D level puts 2D in the top screen's sides, and its HUD itself.
-+    const int side2D = gpu.WideSide() == (ViewWidth - 256) / 2 && gpu.SideFramebuffer[backbuf] ? gpu.WideSide() : 0;
++    // A game that shows more of its 2D level puts 2D in the sides, and its HUD itself.
++    const int side2D = gpu.WideSide() == (ViewWidth - 256) / 2 && gpu.SideFramebuffer[backbuf][0] ? gpu.WideSide() : 0;
 +    if (side2D) UploadSides(gpu, backbuf, side2D);
 +    glUniform1i(Wide2DLoc, side2D);
++    glUniform1i(Wide2DScreensLoc, side2D ? int(gpu.WideScreens()) : 0);
 +
      glUniform1f(WideRatioLoc, ViewWidth / 256.0f);
      glUniform1i(WideOffsetLoc, (ViewWidth - 256) / 2);
      glUniform1i(WideSceneLoc, wideScene ? 1 : 0);
-@@ -294,20 +348,61 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+@@ -294,20 +357,61 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
      glActiveTexture(GL_TEXTURE0);
      glBindTexture(GL_TEXTURE_2D, CompScreenInputTex);
  
@@ -1798,7 +1850,7 @@ index 80bf55b..2636e00 100644
  
  void GLCompositor::SetOutputTexture(int buf, GLuint texture)
 diff --git a/src/GPU_OpenGL.h b/src/GPU_OpenGL.h
-index d822f56..9427054 100644
+index d822f56..efd3fd6 100644
 --- a/src/GPU_OpenGL.h
 +++ b/src/GPU_OpenGL.h
 @@ -21,6 +21,8 @@
@@ -1819,12 +1871,13 @@ index d822f56..9427054 100644
  
      GLuint CompShader {};
      GLuint CompScaleLoc = 0;
-@@ -60,6 +64,12 @@ private:
+@@ -60,6 +64,13 @@ private:
      GLint WideOffsetLoc = -1;
      GLint WideSceneLoc = -1;
      GLint WideBrightnessLoc = -1;
 +    GLint WideHudLoc = -1;
 +    GLint Wide2DLoc = -1;
++    GLint Wide2DScreensLoc = -1;
 +
 +    WideMelon::HudFinder Hud;
 +    bool HudMoved = false; // in the last wide picture
@@ -1832,7 +1885,7 @@ index d822f56..9427054 100644
  
      GLuint CompVertexBufferID = 0;
      GLuint CompVertexArrayID = 0;
-@@ -72,6 +82,9 @@ private:
+@@ -72,6 +83,9 @@ private:
      std::array<CompVertex, 2*3*2> CompVertices {};
  
      GLuint CompScreenInputTex = 0;
@@ -1843,22 +1896,23 @@ index d822f56..9427054 100644
      std::array<GLuint, 2> CompScreenOutputFB {};
  };
 diff --git a/src/GPU_OpenGL_shaders.h b/src/GPU_OpenGL_shaders.h
-index d37f582..480961f 100644
+index d37f582..bbe08f9 100644
 --- a/src/GPU_OpenGL_shaders.h
 +++ b/src/GPU_OpenGL_shaders.h
-@@ -55,8 +55,11 @@ uniform uint u3DScale;
+@@ -55,8 +55,12 @@ uniform uint u3DScale;
  uniform int uWideOffset;
  uniform int uWideScene;
  uniform ivec2 uWideBrightness;
 +uniform int uWideHud;
-+uniform int uWide2D; // pixels of 2D at each side of the top screen, 0 if the game has none
++uniform int uWide2D; // pixels of 2D at each side, 0 if the game has none
++uniform int uWide2DScreens; // which screens have them: 1 top, 2 bottom
  
  uniform usampler2D ScreenTex;
 +uniform usampler2D SideTex; // left strips and then right ones, for each of the three parts of ScreenTex
  uniform sampler2D _3DTex;
  
  smooth in vec2 fTexcoord;
-@@ -73,12 +76,40 @@ ivec4 Fetch3D(float xpos, float ypos)
+@@ -73,12 +77,40 @@ ivec4 Fetch3D(float xpos, float ypos)
      return ivec4(texelFetch(_3DTex, coord, 0).bgra * vec4(63,63,63,31));
  }
  
@@ -1892,7 +1946,7 @@ index d37f582..480961f 100644
 +            scenery = true; // the HUD was here
 +    }
 +
-+    bool strip = scenery && uWide2D != 0 && fTexcoord.y < 192.0;
++    bool strip = scenery && (uWide2DScreens & (fTexcoord.y < 192.0 ? 1 : 2)) != 0;
 +    if (scenery && !strip)
      {
          // Wings only exist for the 3D layer of the top screen. The 2D layers
@@ -1901,7 +1955,7 @@ index d37f582..480961f 100644
          ivec4 wing = ivec4(0);
          if (uWideScene != 0 && fTexcoord.y < 192.0)
          {
-@@ -107,7 +138,21 @@ void main()
+@@ -107,7 +139,21 @@ void main()
          return;
      }
  
@@ -1924,7 +1978,7 @@ index d37f582..480961f 100644
  
      ivec4 mbright = ivec4(texelFetch(ScreenTex, ivec2(256*3, int(fTexcoord.y)), 0));
      int dispmode = mbright.b & 0x3;
-@@ -119,8 +164,8 @@ void main()
+@@ -119,8 +165,8 @@ void main()
      if (dispmode == 1)
      {
          ivec4 val1 = pixel;
@@ -1936,7 +1990,7 @@ index d37f582..480961f 100644
          int compmode = val3.a & 0xF;
          int eva, evb, evy;
 diff --git a/src/NDS.cpp b/src/NDS.cpp
-index 11be45f..930011f 100644
+index 11be45f..b832478 100644
 --- a/src/NDS.cpp
 +++ b/src/NDS.cpp
 @@ -237,6 +237,12 @@ void NDS::SetGdbArgs(std::optional<GDBArgs> args) noexcept
@@ -2123,7 +2177,7 @@ index 11be45f..930011f 100644
      switch (addr)
      {
 +    case REG_WIDE_2D:
-+        GPU.NextWide2D = (val & 0xFF) && (val & 0xFF) == GPU.WideSideAvailable() ? val & 0xFFFFFF : 0;
++        GPU.NextWide2D = val & 0x3FFFFFF;
 +        return;
 +
 +    case REG_DISPLAY_REFRESH:
@@ -2135,10 +2189,10 @@ index 11be45f..930011f 100644
          GPU.SetDispStat(0, val & 0xFFFF);
          GPU.SetVCount(val >> 16);
 diff --git a/src/NDS.h b/src/NDS.h
-index 71a2ca1..d895a96 100644
+index 71a2ca1..05626e3 100644
 --- a/src/NDS.h
 +++ b/src/NDS.h
-@@ -268,6 +268,27 @@ public: // TODO: Encapsulate the rest of these members
+@@ -268,6 +268,28 @@ public: // TODO: Encapsulate the rest of these members
      u64 ARM9Timestamp, ARM9Target;
      u64 ARM7Timestamp, ARM7Target;
      u32 ARM9ClockShift;
@@ -2155,9 +2209,10 @@ index 71a2ca1..d895a96 100644
 +    u32 NextDisplayRefresh = 1;
 +    /// (Not a DS register.) Reads as the most the display can do, 0 on a DS or another emulator.
 +    static constexpr u32 REG_DISPLAY_REFRESH = 0x04FFFA80;
-+    /// Reads how many pixels more the top screen has at each side (0 without widescreen). A game that
-+    /// has level to show there writes them, and in bits 8-15 how far its map begins to the left
-+    /// (see GPU::Wide2D), and the 2D fills the top screen's sides. Writing 0 leaves things as they were.
++    /// Reads how many pixels more there is room for at each side of a screen (0 without widescreen), and
++    /// in bits 8 and 9 on which screens: top, bottom (bit 10: see GPU::WideSideAvailable). A game that has level to show there writes the
++    /// pixels, in bits 24 and 25 the screens it does it on, and in bits 8-23 how its maps are laid out
++    /// (see GPU::Wide2D). The 2D fills the sides of those screens. Writing 0 leaves things as they were.
 +    static constexpr u32 REG_WIDE_2D = 0x04FFFA84;
 +
 +    /// Whether the time both CPUs spend waiting is skipped, instead of run through in small steps. The
@@ -2166,7 +2221,7 @@ index 71a2ca1..d895a96 100644
  
      u32 IME[2];
      u32 IE[2];
-@@ -527,6 +548,8 @@ protected:
+@@ -527,6 +549,8 @@ protected:
      u64 LastSysClockCycles;
      u64 FrameStartTimestamp;
      u64 NextTarget();

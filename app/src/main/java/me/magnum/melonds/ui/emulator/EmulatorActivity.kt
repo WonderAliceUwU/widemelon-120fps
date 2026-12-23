@@ -583,7 +583,7 @@ class EmulatorActivity : AppCompatActivity() {
         frameRenderCoordinator = createFrameRenderCoordinator(currentPresentationBackend)
         choreographerFrameRenderer = ChoreographerFrameRendererFactory.createFrameRenderer(frameRenderCoordinator)
         melonTouchHandler = MelonTouchHandler()
-        mainScreenRenderer = DSRenderer(this)
+        mainScreenRenderer = DSRenderer(this).apply { setShown(true) }
         binding.surfaceMain.apply {
             setRenderer(mainScreenRenderer)
         }
@@ -4120,6 +4120,9 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::mainScreenRenderer.isInitialized) {
+            mainScreenRenderer.setShown(false)
+        }
         releaseEmulatorUiResources()
     }
 }

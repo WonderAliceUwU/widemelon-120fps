@@ -29,6 +29,8 @@
 
 using namespace melonDS;
 
+namespace melonDS { class GLRenderer; }
+
 namespace MelonDSAndroid
 {
 
@@ -424,6 +426,8 @@ private:
     std::atomic<float> slot2AnalogX = 0.0f;
     std::atomic<float> slot2AnalogY = 0.0f;
     std::atomic<int> requestedViewWidth{256};
+    int widthOnlyFor2D = 0;
+    void updateWide2DRoom(melonDS::GLRenderer& glRenderer);
 
     std::shared_ptr<EmulatorConfiguration> currentConfiguration;
     const bool lowLatencyEnabled;

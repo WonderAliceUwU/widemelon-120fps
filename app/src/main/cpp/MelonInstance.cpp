@@ -44,6 +44,8 @@ namespace MelonDSAndroid
 #define lastSoftPackedFrameSnapshot (*lastSoftPackedFrameSnapshotPtr)
 #define previousSoftPackedFrameSnapshot (*previousSoftPackedFrameSnapshotPtr)
 
+extern std::atomic<u32> wide2DRoom; // (MelonDS.cpp) width | screens << 16
+
 const int kRewindBufferSize = 1024 * 1024 * 20; // Use 20MB per savestate
 const int kRewindScreenshotSize = 256 * 384 * 4;
 const int kScreenshotScreenWidth = 256;
@@ -3238,6 +3240,7 @@ u32 MelonInstance::runFrame(bool frameskipSolicitado)
     {
         auto& glRenderer = static_cast<GLRenderer &>(nds->GPU.GetRenderer3D());
         int scale = glRenderer.GetScaleFactor();
+        updateWide2DRoom(glRenderer);
         // use the width the renderer actually took, it may have refused a wide one
         screenWidth = glRenderer.GetViewWidth() * scale;
         screenHeight = (192 + 1) * scale;
@@ -3634,6 +3637,18 @@ u32 MelonInstance::runFrame(bool frameskipSolicitado)
     });
     processExactLiveGuideBeforeRunFrame();
     u32 nLines = nds->RunFrame();
+    if (renderFrame != nullptr)
+    {
+        renderFrame->wide2D = 0;
+        if (currentRenderer == Renderer::OpenGl)
+        {
+            const auto& glRenderer = static_cast<GLRenderer&>(nds->GPU.GetRenderer3D());
+            if (glRenderer.GetViewWidth() == 256 + 2 * nds->GPU.WideSide())
+                renderFrame->wide2D = static_cast<u8>(nds->GPU.WideScreens());
+            if (widthOnlyFor2D)
+                renderFrame->wide2D |= 4;
+        }
+    }
     if (lowLatencyEnabled && currentRenderer == Renderer::Vulkan)
     {
         if (auto* renderer2D = dynamic_cast<GPU2D::SoftRenderer*>(&nds->GPU.GetRenderer2D()))
@@ -4267,6 +4282,24 @@ void MelonInstance::setWidescreenViewWidth(int width)
 {
     if (requestedViewWidth.exchange(width, std::memory_order_relaxed) != width)
         isRenderConfigurationDirty = true;
+}
+
+void MelonInstance::updateWide2DRoom(GLRenderer& glRenderer)
+{
+    const u32 room = wide2DRoom.load(std::memory_order_relaxed);
+    const int roomWidth = static_cast<int>(room & 0xFFFF);
+    const int viewWidth = requestedViewWidth.load(std::memory_order_relaxed);
+    // (when the layout changes, the two widths may not arrive together)
+    nds->GPU.SetWideRoom(roomWidth, viewWidth == 256 || viewWidth == roomWidth ? room >> 16 : 0);
+
+    // Only the bottom screen, or one whose layout doesn't widen the 3D, has room: the picture is wide just while
+    // the game asks for it, so everything else stays native.
+    const int width = viewWidth == 256 && (nds->GPU.NextFrameWide2D() >> 24) ? roomWidth : 0;
+    if (width == widthOnlyFor2D)
+        return;
+    glRenderer.SetRenderSettings(glRenderer.GetBetterPolygons(), glRenderer.GetScaleFactor(), width ? width : viewWidth);
+    nds->GPU.GPU3D.SetViewWidth(glRenderer.GetViewWidth());
+    widthOnlyFor2D = width;
 }
 
 int MelonInstance::readAudioOutputAdaptivo(
@@ -7484,6 +7517,7 @@ void MelonInstance::updateRenderer()
                 glRenderSettings.scale,
                 requestedViewWidth.load(std::memory_order_relaxed));
             nds->GPU.GPU3D.SetViewWidth(renderer3d.GetViewWidth());
+            widthOnlyFor2D = 0;
             renderer3d.SetCoverageFixSettings(
                 glRenderSettings.conservativeCoverageEnabled,
                 glRenderSettings.conservativeCoveragePx,

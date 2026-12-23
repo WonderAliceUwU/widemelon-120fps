@@ -125,6 +125,7 @@ struct FrameQueueStats
 };
 
 struct Frame {
+    u8 wide2D{}; // 1 and 2: the top and bottom screens have 2D past 256 pixels (melonDS::GPU::Wide2D); 4: only that is wide, not the 3D
     FrameBackend backend{FrameBackend::OpenGlTexture};
     GLuint frameTexture{};
     u32 width{};

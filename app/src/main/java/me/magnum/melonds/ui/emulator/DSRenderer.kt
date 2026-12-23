@@ -15,8 +15,10 @@ import me.magnum.melonds.domain.model.SCREEN_WIDTH
 import me.magnum.melonds.domain.model.VideoFiltering
 import me.magnum.melonds.domain.model.layout.BackgroundMode
 import me.magnum.melonds.domain.model.render.PresentFrameWrapper
+import me.magnum.melonds.impl.layout.Wide2DLayout
 import me.magnum.melonds.ui.emulator.model.RuntimeRendererConfiguration
 import me.magnum.melonds.ui.emulator.render.EmulatorRenderer
+import me.magnum.melonds.ui.emulator.render.Wide2DRoom
 import me.magnum.melonds.utils.BitmapUtils
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -60,6 +62,8 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
     private var width = 0f
     private var height = 0f
     private var frameViewWidth = SCREEN_WIDTH
+    private var frameWide2D = 0
+    private var isShown = false
 
     private var backgroundWidth = 0
     private var backgroundHeight = 0
@@ -98,6 +102,30 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
             this.hybridAlpha = hybridAlpha
             this.hybridOnTop = hybridOnTop
             mustUpdateConfiguration = true
+        }
+        updateWide2DRoom()
+    }
+
+    /** Only while it is shown does this renderer count to decide which screens have room for a wide picture */
+    fun setShown(shown: Boolean) {
+        synchronized(configurationLock) {
+            isShown = shown
+        }
+        updateWide2DRoom()
+    }
+
+    private fun currentPlace(): Wide2DLayout.Place {
+        return Wide2DLayout.Place(
+            width = width.toInt(),
+            height = height.toInt(),
+            topScreens = listOfNotNull(topScreenRect, hybridTopScreenRect),
+            bottomScreens = listOfNotNull(bottomScreenRect, hybridBottomScreenRect),
+        )
+    }
+
+    private fun updateWide2DRoom() {
+        synchronized(configurationLock) {
+            Wide2DRoom.setPlace(this, currentPlace().takeIf { isShown && it.width > 0 && it.height > 0 })
         }
     }
 
@@ -173,27 +201,23 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
         // The texture will have 2 empty lines between the screens. Take that into account when computing UVs
         val lineRelativeSize = 1f / (SCREEN_HEIGHT * 2 + 2).toFloat()
 
-        val topUvs = floatArrayOf(
-            0f, 0.5f - lineRelativeSize,
-            0f, 0f,
-            1f, 0f,
-            0f, 0.5f - lineRelativeSize,
-            1f, 0f,
-            1f, 0.5f - lineRelativeSize,
-        )
+        // A screen that is still 256 pixels wide is centered in a wide frame
+        val middleLeft = (1f - SCREEN_WIDTH.toFloat() / frameViewWidth) / 2f
 
-        // Wide frames only have extra content on the top screen. The bottom screen is still 256 pixels wide,
-        // centered in the frame, so crop to that
-        val bottomLeft = (1f - SCREEN_WIDTH.toFloat() / frameViewWidth) / 2f
-        val bottomRight = 1f - bottomLeft
-        val bottomUvs = floatArrayOf(
-            bottomLeft, 1f,
-            bottomLeft, 0.5f + lineRelativeSize,
-            bottomRight, 0.5f + lineRelativeSize,
-            bottomLeft, 1f,
-            bottomRight, 0.5f + lineRelativeSize,
-            bottomRight, 1f,
-        )
+        fun buildUvs(wide: Boolean, top: Float, bottom: Float): FloatArray {
+            val left = if (wide) 0f else middleLeft
+            val right = 1f - left
+            return floatArrayOf(
+                left, bottom,
+                left, top,
+                right, top,
+                left, bottom,
+                right, top,
+                right, bottom,
+            )
+        }
+        fun topUvs(wide: Boolean) = buildUvs(wide, 0f, 0.5f - lineRelativeSize)
+        fun bottomUvs(wide: Boolean) = buildUvs(wide, 0.5f + lineRelativeSize, 1f)
 
         data class ScreenDrawTarget(
             val rect: Rect,
@@ -204,7 +228,8 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
 
         val underTargets = mutableListOf<ScreenDrawTarget>()
         val overTargets = mutableListOf<ScreenDrawTarget>()
-        fun addTarget(target: ScreenDrawTarget) {
+        fun addTarget(rect: Rect, uvs: FloatArray, alpha: Float, onTop: Boolean) {
+            val target = ScreenDrawTarget(rect, uvs, alpha, onTop)
             if (target.onTop) {
                 overTargets += target
             } else {
@@ -212,15 +237,35 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
             }
         }
 
-        if (bottomOnTop) {
-            topScreenRect?.let { addTarget(ScreenDrawTarget(it, topUvs, topAlpha, false)) }
-            bottomScreenRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, bottomAlpha, true)) }
-        } else {
-            bottomScreenRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, bottomAlpha, false)) }
-            topScreenRect?.let { addTarget(ScreenDrawTarget(it, topUvs, topAlpha, true)) }
+        val place = currentPlace()
+        val only2DIsWide = (frameWide2D and PresentFrameWrapper.WIDE_2D_ONLY) != 0
+        fun addTop(rect: Rect, alpha: Float, onTop: Boolean) {
+            if ((frameWide2D and PresentFrameWrapper.WIDE_2D_TOP) != 0) {
+                val wideRect = Wide2DLayout.wideRect(place, rect, frameViewWidth, mayBeWide = !only2DIsWide)
+                addTarget(wideRect ?: rect, topUvs(wideRect != null), alpha, onTop)
+            } else {
+                addTarget(rect, topUvs(!only2DIsWide), alpha, onTop)
+            }
         }
-        hybridTopScreenRect?.let { addTarget(ScreenDrawTarget(it, topUvs, hybridAlpha, hybridOnTop)) }
-        hybridBottomScreenRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, hybridAlpha, hybridOnTop)) }
+        // The 3D never makes the bottom screen wide
+        fun addBottom(rect: Rect, alpha: Float, onTop: Boolean) {
+            val wideRect = if ((frameWide2D and PresentFrameWrapper.WIDE_2D_BOTTOM) != 0) {
+                Wide2DLayout.wideRect(place, rect, frameViewWidth, mayBeWide = false)
+            } else {
+                null
+            }
+            addTarget(wideRect ?: rect, bottomUvs(wideRect != null), alpha, onTop)
+        }
+
+        if (bottomOnTop) {
+            topScreenRect?.let { addTop(it, topAlpha, false) }
+            bottomScreenRect?.let { addBottom(it, bottomAlpha, true) }
+        } else {
+            bottomScreenRect?.let { addBottom(it, bottomAlpha, false) }
+            topScreenRect?.let { addTop(it, topAlpha, true) }
+        }
+        hybridTopScreenRect?.let { addTop(it, hybridAlpha, hybridOnTop) }
+        hybridBottomScreenRect?.let { addBottom(it, hybridAlpha, hybridOnTop) }
 
         val screenVertexData = (underTargets + overTargets).flatMap {
             buildScreenVertexData(it.rect, it.uvs, it.alpha).asIterable()
@@ -273,6 +318,7 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
             this.height = height.toFloat()
             mustUpdateConfiguration = true
         }
+        updateWide2DRoom()
 
         synchronized(backgroundLock) {
             isBackgroundPositionDirty = true
@@ -293,9 +339,12 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
             return
         }
 
-        if (presentFrameWrapper.viewWidth != frameViewWidth) {
+        if (presentFrameWrapper.viewWidth != frameViewWidth || presentFrameWrapper.wide2D != frameWide2D) {
             frameViewWidth = presentFrameWrapper.viewWidth
-            updateScreenCoordinates()
+            frameWide2D = presentFrameWrapper.wide2D
+            synchronized(configurationLock) {
+                updateScreenCoordinates()
+            }
         }
 
         synchronized(backgroundLock) {

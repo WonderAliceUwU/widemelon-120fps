@@ -223,6 +223,7 @@ class ExternalPresentation(
 
     override fun onStart() {
         super.onStart()
+        emulatorRenderer.setShown(true)
         layoutView.post {
             updateRendererScreenAreas()
         }
@@ -230,6 +231,7 @@ class ExternalPresentation(
 
     override fun onStop() {
         super.onStop()
+        emulatorRenderer.setShown(false)
         frameRenderCoordinator.removeSurface(surfaceView)
     }
 

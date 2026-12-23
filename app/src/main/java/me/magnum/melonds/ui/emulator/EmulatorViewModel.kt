@@ -201,6 +201,7 @@ import me.magnum.melonds.ui.emulator.model.RuntimeRendererConfiguration
 import me.magnum.melonds.ui.emulator.model.ToastEvent
 import me.magnum.melonds.ui.emulator.model.RetroAchievementsLoadStage
 import me.magnum.melonds.ui.emulator.model.VulkanCompileProgress
+import me.magnum.melonds.ui.emulator.render.Wide2DRoom
 import me.magnum.melonds.ui.emulator.rewind.model.RewindSaveState
 import me.magnum.melonds.ui.emulator.rom.RomPauseMenuOption
 import me.magnum.melonds.utils.EventSharedFlow
@@ -2673,6 +2674,8 @@ class EmulatorViewModel @Inject constructor(
             appliedWidescreenViewWidth = result.viewWidth
             MelonEmulator.setWidescreenViewWidth(result.viewWidth)
         }
+        val canShowSides = state.rendererSupportsWidescreen && retroAchievementsSessionMode != RetroAchievementsSessionMode.HARDCORE
+        Wide2DRoom.setConfiguration(state.configuration.takeIf { canShowSides }, result.viewWidth)
         return result.layout
     }
 

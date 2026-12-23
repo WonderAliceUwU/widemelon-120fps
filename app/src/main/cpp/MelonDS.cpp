@@ -411,6 +411,7 @@ namespace MelonDSAndroid
 
     // Kept here so a width picked before the game starts survives into the new instance
     std::atomic<int> widescreenViewWidth{256};
+    std::atomic<u32> wide2DRoom{0}; // width | screens << 16
 
     void ReplaceInstance(std::shared_ptr<MelonInstance> replacement)
     {
@@ -803,6 +804,11 @@ namespace MelonDSAndroid
         widescreenViewWidth.store(width);
         if (auto current = GetInstanceSnapshot())
             current->setWidescreenViewWidth(width);
+    }
+
+    void setWide2DRoom(int width, u32 screens)
+    {
+        wide2DRoom.store(static_cast<u32>(width) | screens << 16);
     }
 
     void start()

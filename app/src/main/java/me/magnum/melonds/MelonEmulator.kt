@@ -312,6 +312,12 @@ object MelonEmulator {
     external fun setWidescreenViewWidth(width: Int)
 
     /**
+     * Which screens have room for a picture [width] native pixels wide where they are shown. A 2D game that can show
+     * more of its level does it on those. Only the OpenGL renderer uses it.
+     */
+    external fun setWide2DRoom(width: Int, top: Boolean, bottom: Boolean)
+
+    /**
      * In widescreen, life bars and the like go to the sides of the wide picture instead of staying in the middle.
      */
     external fun setHudAtSides(enabled: Boolean)
