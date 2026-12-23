@@ -89,7 +89,7 @@ index ab40046..1a00ed6 100644
      ARM9Timestamp <<= ARM9ClockShift;
      ARM9Target    <<= ARM9ClockShift;
 diff --git a/src/GPU.cpp b/src/GPU.cpp
-index 046878e..51b30c0 100644
+index 046878e..4aae0cb 100644
 --- a/src/GPU.cpp
 +++ b/src/GPU.cpp
 @@ -42,8 +42,9 @@ namespace melonDS
@@ -104,16 +104,17 @@ index 046878e..51b30c0 100644
  #define FRAME_CYCLES  (LINE_CYCLES * 263)
  
  enum
-@@ -1640,6 +1641,8 @@ void GPU::ResetVRAMCache() noexcept
+@@ -1640,6 +1641,9 @@ void GPU::ResetVRAMCache() noexcept
  
  void GPU::Reset() noexcept
  {
 +    BlitPending = false;
++    Wide2D = NextWide2D = 0;
 +    if (GPU2D_Renderer) GPU2D_Renderer->Sync();
      VCount = 0;
      NextVCount = -1;
      TotalScanlines = 0;
-@@ -1726,6 +1729,7 @@ void GPU::Reset() noexcept
+@@ -1726,6 +1730,7 @@ void GPU::Reset() noexcept
  
  void GPU::Stop() noexcept
  {
@@ -121,17 +122,18 @@ index 046878e..51b30c0 100644
      int fbsize;
      if (GPU3D.IsRendererAccelerated())
          fbsize = (256*3 + 1) * 192;
-@@ -1742,6 +1746,9 @@ void GPU::Stop() noexcept
+@@ -1742,6 +1747,10 @@ void GPU::Stop() noexcept
  
  void GPU::DoSavestate(Savestate* file) noexcept
  {
 +    GPU2D_Renderer->Sync();
 +    OAMDirty = 0x3;
++    if (!file->Saving) Wide2D = NextWide2D = 0; // (the game asks again in its next step)
 +    PaletteDirty = 0xF;
      file->Section("GPUG");
  
      file->Var16(&VCount);
-@@ -1859,6 +1866,7 @@ void GPU::SetRenderer3D(std::unique_ptr<Renderer3D>&& renderer) noexcept
+@@ -1859,6 +1868,7 @@ void GPU::SetRenderer3D(std::unique_ptr<Renderer3D>&& renderer) noexcept
  
  void GPU::InitFramebuffers() noexcept
  {
@@ -139,7 +141,18 @@ index 046878e..51b30c0 100644
      int fbsize;
      if (GPU3D.IsRendererAccelerated())
          fbsize = (256*3 + 1) * 192;
-@@ -2002,10 +2010,10 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
+@@ -1875,6 +1885,10 @@ void GPU::InitFramebuffers() noexcept
+     memset(Framebuffer[0][1].get(), 0, fbsize*4);
+     memset(Framebuffer[1][1].get(), 0, fbsize*4);
+ 
++    for (auto& buffer : SideFramebuffer)
++        for (auto& screen : buffer)
++            screen = std::make_unique<u32[]>(fbsize * 2);
++
+     AssignFramebuffers();
+ }
+ 
+@@ -2002,10 +2016,10 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
      u8 oldcnt = VRAMCNT[bank];
      VRAMCNT[bank] = cnt;
  
@@ -152,7 +165,7 @@ index 046878e..51b30c0 100644
      if (LogVuelcoActivo())
          fprintf(stderr, "[vuelco] f=%u vc=%u VRAMCNT %c %02X->%02X\n",
                  sVuelcoFotograma, VCount, "ABCD"[bank], oldcnt, cnt);
-@@ -2435,7 +2443,7 @@ void GPU::DisplayFIFO(u32 x) noexcept
+@@ -2435,14 +2449,21 @@ void GPU::DisplayFIFO(u32 x) noexcept
      {
          // transfer the next 8 pixels
          NDS.CheckDMAs(0, 0x04);
@@ -161,7 +174,21 @@ index 046878e..51b30c0 100644
      }
      else
          GPU2D_A.SampleFIFO(253, 3); // sample the remaining pixels
-@@ -2539,8 +2547,18 @@ void GPU::StartHBlank(u32 line) noexcept
+ }
+ 
++u32 GPU::WideSideAvailable() const noexcept
++{
++    return GPU3D.GetCurrentRenderer().ShowsWide2D() ? u32(GPU3D.GetViewWidth() - 256) / 2 : 0;
++}
++
+ void GPU::StartFrame() noexcept
+ {
++    Wide2D = NextWide2D;
++
+     // only run the display FIFO if needed:
+     // * if it is used for display or capture
+     // * if we have display FIFO DMA
+@@ -2539,8 +2560,18 @@ void GPU::StartHBlank(u32 line) noexcept
          NDS.ScheduleEvent(Event_LCD, true, (LINE_CYCLES - HBLANK_CYCLES), LCD_FinishFrame, line+1);
  }
  
@@ -180,7 +207,7 @@ index 046878e..51b30c0 100644
      FrontBuffer = FrontBuffer ? 0 : 1;
      AssignFramebuffers();
  
-@@ -2628,9 +2646,12 @@ void GPU::StartScanline(u32 line) noexcept
+@@ -2628,9 +2659,12 @@ void GPU::StartScanline(u32 line) noexcept
          }
  
          if (RunFIFO)
@@ -194,7 +221,7 @@ index 046878e..51b30c0 100644
      if (VCount == 262)
      {
          // frame end
-@@ -2668,7 +2689,11 @@ void GPU::StartScanline(u32 line) noexcept
+@@ -2668,7 +2702,11 @@ void GPU::StartScanline(u32 line) noexcept
  
              // Need a better way to identify the openGL renderer in particular
              if (GPU3D.IsRendererAccelerated())
@@ -208,10 +235,29 @@ index 046878e..51b30c0 100644
      }
  
 diff --git a/src/GPU.h b/src/GPU.h
-index 3db5e3e..df0b418 100644
+index 3db5e3e..c083565 100644
 --- a/src/GPU.h
 +++ b/src/GPU.h
-@@ -966,8 +966,16 @@ private:
+@@ -759,6 +759,18 @@ public:
+     int FrontBuffer = 0;
+     std::unique_ptr<u32[]> Framebuffer[2][2] {};
+ 
++    /// The level's 2D wider than the display, for games that ask for it (see NDS::REG_WIDE_2D).
++    /// Bits 0-7: pixels more at each side. Bits 8-15: how many pixels of the map of the affine
++    /// backgrounds 2 and 3 come before what the display shows. Bits 16-23: how many rows of the map of
++    /// background 1 have a picture that ends at the sides of the display. It changes between frames.
++    u32 Wide2D = 0, NextWide2D = 0;
++    [[nodiscard]] int WideSide() const noexcept { return int(Wide2D & 0xFF); }
++    /// How many pixels more a game can show at each side now.
++    [[nodiscard]] u32 WideSideAvailable() const noexcept;
++    /// The two strips of each screen: left ones and then right ones, each like a framebuffer whose
++    /// lines begin with the strip.
++    std::unique_ptr<u32[]> SideFramebuffer[2][2] {};
++
+     GPU2D::Unit GPU2D_A;
+     GPU2D::Unit GPU2D_B;
+     melonDS::GPU3D GPU3D;
+@@ -966,8 +978,16 @@ private:
  
      std::unique_ptr<GPU2D::Renderer2D> GPU2D_Renderer = nullptr;
  
@@ -286,7 +332,7 @@ index 2dd0edf..abe268a 100644
          Framebuffer[1] = unitB;
          FramebufferRoute[0] = {};
 diff --git a/src/GPU2D_Soft.cpp b/src/GPU2D_Soft.cpp
-index f89b808..e21d3c9 100644
+index f89b808..f0c0c4a 100644
 --- a/src/GPU2D_Soft.cpp
 +++ b/src/GPU2D_Soft.cpp
 @@ -16,6 +16,10 @@
@@ -300,7 +346,7 @@ index f89b808..e21d3c9 100644
  #include "GPU2D_Soft.h"
  #include "GPU.h"
  #include "GPU3D.h"
-@@ -2357,13 +2361,300 @@ SoftRenderer::activeVulkan2DPipelineStrategy() noexcept
+@@ -2357,13 +2361,387 @@ SoftRenderer::activeVulkan2DPipelineStrategy() noexcept
      return *ActiveVulkan2DPipelineStrategyInstance;
  }
  
@@ -456,6 +502,7 @@ index f89b808..e21d3c9 100644
 +            R.LineXPos = j.XPos;
 +            if (j.Sprites) R.DrawSpritesActivePipeline(j.Line, &u);
 +            else           R.DrawScanlineActivePipeline(j.Line, &u);
++            R.DrawSides(j.Line, j.State, j.Enabled, j.Unit, j.Sprites, j.Dst);
 +            Tail.store(tail + 1);
 +            if (Waiting.load() && tail + 1 == Head.load() && Waiting.exchange(false))
 +                Platform::Semaphore_Post(Done);
@@ -547,6 +594,76 @@ index f89b808..e21d3c9 100644
 +        || ((vcount == 0 || vcount >= 192) && (unit.CaptureCnt & (1u << 31))));
 +}
 +
++// The strips at the sides of a line, for a game that asks for a wide level. They are drawn like
++// the line itself, from other columns, by a renderer for each strip.
++struct SoftRenderer::SideStrips
++{
++    std::unique_ptr<SoftRenderer> R[2];
++    std::unique_ptr<Unit> U[2];
++    explicit SideStrips(melonDS::GPU& g)
++    {
++        for (u32 i = 0; i < 2; i++)
++        {
++            R[i] = std::make_unique<SoftRenderer>(g);
++            R[i]->OnLineThread = true;
++            U[i] = std::make_unique<Unit>(i, g);
++            U[i]->Reset();
++        }
++    }
++};
++
++void SoftRenderer::WindowsOfLine(u32 line)
++{
++    if (!XShift)
++    {
++        CurUnit->CalculateWindowMask(line, WindowMask, OBJWindow[CurUnit->Num]);
++        return;
++    }
++    // Past the edge of the display a window goes on as it is at the edge
++    u8 native[256];
++    static const u8 noObjects[256] {};
++    CurUnit->CalculateWindowMask(line, native, noObjects);
++    memset(WindowMask, native[XShift < 0 ? 0 : 255], 256);
++    if (CurUnit->DispCnt & (1<<15))
++        for (int i = 0; i < 256; i++)
++            if (OBJWindow[CurUnit->Num][i]) WindowMask[i] = CurUnit->WinCnt[3];
++}
++
++void SoftRenderer::DrawSides(u32 line, const u8* state, bool enabled, u32 num, bool sprites, const u32* dst)
++{
++    const int side = GPU.WideSide();
++    if (!side) return;
++    if (!Sides) Sides = std::make_unique<SideStrips>(GPU);
++    u32* out = nullptr;
++    if (!sprites)
++        for (u32 b = 0; b < 2; b++)
++            for (u32 s = 0; s < 2; s++)
++                if (GPU.Framebuffer[b][s].get() == dst) out = GPU.SideFramebuffer[b][s].get();
++    if (!sprites && !out) return;
++    const size_t size = 192 * (GPU.GPU3D.IsRendererAccelerated() ? 256*3 + 1 : 256);
++    Unit& u = *Sides->U[num];
++    for (u32 i = 0; i < 2; i++)
++    {
++        SoftRenderer& r = *Sides->R[i];
++        memcpy(reinterpret_cast<u8*>(&u) + LineThread::First, state, LineThread::Bytes);
++        u.Enabled = enabled;
++        u.CaptureCnt = 0;
++        u.CaptureLatch = false;
++        r.XShift = i ? 256 : -side;
++        r.Columns = side;
++        r.LinePalette = LinePalette;
++        r.LineOAM = LineOAM;
++        r.LineVCount = OnLineThread ? LineVCount : GPU.VCount;
++        r.LineXPos = OnLineThread ? LineXPos : GPU.GPU3D.GetRenderXPos();
++        if (sprites) r.DrawSpritesActivePipeline(line, &u);
++        else
++        {
++            r.Framebuffer[num] = out + size * i;
++            r.DrawScanlineActivePipeline(line, &u);
++        }
++    }
++}
++
  void SoftRenderer::DrawScanline(u32 line, Unit* unit)
  {
 +    const u32 num = unit->Num;
@@ -571,6 +688,14 @@ index f89b808..e21d3c9 100644
 +        memcpy(OBJWindow[num], r.OBJWindow[num], sizeof(OBJWindow[num]));
 +        NumSprites[num] = r.NumSprites[num];
 +        SpritePriorities[num] = r.SpritePriorities[num];
++    }
++    if (GPU.WideSide())
++    {
++        alignas(8) u8 state[LineThread::Bytes];
++        memcpy(state, reinterpret_cast<const u8*>(unit) + LineThread::First, LineThread::Bytes);
++        activeVulkan2DPipelineStrategy().DrawScanline(line, unit);
++        DrawSides(line, state, unit->Enabled, num, false, Framebuffer[num]);
++        return;
 +    }
      activeVulkan2DPipelineStrategy().DrawScanline(line, unit);
  }
@@ -598,10 +723,18 @@ index f89b808..e21d3c9 100644
 +    else if (Lines)
 +        Lines->SpritesHere[num] = true;
 +    PrepareHere(num);
++    if (GPU.WideSide())
++    {
++        alignas(8) u8 state[LineThread::Bytes];
++        memcpy(state, reinterpret_cast<const u8*>(unit) + LineThread::First, LineThread::Bytes);
++        activeVulkan2DPipelineStrategy().DrawSprites(line, unit);
++        DrawSides(line, state, unit->Enabled, num, true, nullptr);
++        return;
++    }
      activeVulkan2DPipelineStrategy().DrawSprites(line, unit);
  }
  
-@@ -7160,7 +7451,7 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+@@ -7160,7 +7538,7 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
      u32* dst = &Framebuffer[CurUnit->Num][stride * physicalScanline];
  
      int n3dline = static_cast<int>(physicalScanline);
@@ -610,7 +743,7 @@ index f89b808..e21d3c9 100644
      if (CurUnit->Num == 0 && line == 96u)
          FaithfulSwapScanout =
              GPU.SwapSelladoBuffer[GPU.FrontBuffer ? 0 : 1] & 1u;
-@@ -7314,7 +7605,8 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+@@ -7314,7 +7692,8 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
      ClearStructuredVulkan2DLine(line);
  
      // always render regular graphics
@@ -620,7 +753,20 @@ index f89b808..e21d3c9 100644
      {
          auto bgDirty = GPU.VRAMDirty_ABG.DeriveState(GPU.VRAMMap_ABG, GPU);
          GPU.MakeVRAMFlat_ABGCoherent(bgDirty);
-@@ -7826,9 +8118,9 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+@@ -7550,6 +7929,12 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
+         break;
+ 
+     case 1: // regular display
++        if (XShift)
++        {
++            for (int part = 0; part < stride - 1; part += 256)
++                memcpy(&dst[part], &BGOBJLine[part], Columns * sizeof(u32));
++        }
++        else
+         {
+             int i = 0;
+             for (; i < (stride & ~1); i+=2)
+@@ -7826,9 +8211,9 @@ void SoftRenderer::DrawScanlineActivePipeline(u32 line, Unit* unit)
          constexpr u32 kMetaFlagRegularCaptureUses3d = 1u << 21u;
          constexpr u32 kMetaFlagVramCaptureUses3d = 1u << 22u;
          constexpr u32 kMetaFlagExactRegularCaptureUses3d = 1u << 19u;
@@ -632,7 +778,7 @@ index f89b808..e21d3c9 100644
          const bool captureConfiguredFullScreen =
              (engineACaptureCnt & (1u << 31u)) != 0u
              && ((engineACaptureCnt >> 20u) & 0x3u) == 3u;
-@@ -9608,7 +9900,7 @@ void SoftRenderer::DrawScanlineBGMode(u32 line)
+@@ -9608,7 +9993,7 @@ void SoftRenderer::DrawScanlineBGMode(u32 line)
                  }
              }
          }
@@ -641,7 +787,7 @@ index f89b808..e21d3c9 100644
          {
              DoInterleaveSprites(0x40000 | (i<<16));
          }
-@@ -9640,7 +9932,7 @@ void SoftRenderer::DrawScanlineBGMode6(u32 line)
+@@ -9640,7 +10025,7 @@ void SoftRenderer::DrawScanlineBGMode6(u32 line)
                  }
              }
          }
@@ -650,7 +796,7 @@ index f89b808..e21d3c9 100644
          {
              DoInterleaveSprites(0x40000 | (i<<16))
          }
-@@ -9677,7 +9969,7 @@ void SoftRenderer::DrawScanlineBGMode7(u32 line)
+@@ -9677,7 +10062,7 @@ void SoftRenderer::DrawScanlineBGMode7(u32 line)
                  }
              }
          }
@@ -659,9 +805,11 @@ index f89b808..e21d3c9 100644
          {
              DoInterleaveSprites(0x40000 | (i<<16))
          }
-@@ -9745,8 +10037,8 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+@@ -9744,9 +10129,10 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+             return;
          }
  
++        const int columns = Columns;
          u64 backdrop;
 -        if (CurUnit->Num) backdrop = *(u16*)&GPU.Palette[0x400];
 -        else     backdrop = *(u16*)&GPU.Palette[0];
@@ -670,7 +818,22 @@ index f89b808..e21d3c9 100644
  
          {
              u8 r = (backdrop & 0x001F) << 1;
-@@ -9780,7 +10072,30 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+@@ -9756,12 +10142,12 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+             backdrop = r | (g << 8) | (b << 16) | 0x20000000;
+             backdrop |= (backdrop << 32);
+ 
+-            for (int i = 0; i < 256; i+=2)
++            for (int i = 0; i < columns; i+=2)
+                 *(u64*)&BGOBJLine[i] = backdrop;
+         }
+ 
+         if (CurUnit->DispCnt & 0xE000)
+-            CurUnit->CalculateWindowMask(line, WindowMask, OBJWindow[CurUnit->Num]);
++            WindowsOfLine(line);
+         else
+             memset(WindowMask, 0xFF, 256);
+ 
+@@ -9780,9 +10166,32 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
          case 7: DrawScanlineBGMode7(line); break;
          }
  
@@ -682,12 +845,13 @@ index f89b808..e21d3c9 100644
 +            && (((blendCnt >> 6) & 0x3) < 2 || !(blendCnt & 0x3F));
 +
 +        if (plain)
-+        {
+         {
+-            for (int i = 0; i < 256; i++)
 +            if (GPU.GPU3D.IsRendererAccelerated())
 +            {
 +                const u32 evy = CurUnit->EVY << 8;
 +                const u32 layer3D = CurUnit->Num == 0 ? 0x40000000 : 1; // (1: never)
-+                for (int i = 0; i < 256; i++)
++                for (int i = 0; i < columns; i++)
 +                {
 +                    const u32 val1 = BGOBJLine[i];
 +                    const u32 val2 = BGOBJLine[256+i];
@@ -699,10 +863,30 @@ index f89b808..e21d3c9 100644
 +            }
 +        }
 +        else if (!GPU.GPU3D.IsRendererAccelerated())
-         {
-             for (int i = 0; i < 256; i++)
++        {
++            for (int i = 0; i < columns; i++)
              {
-@@ -9970,8 +10285,8 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+                 u32 val1 = BGOBJLine[i];
+                 u32 val2 = BGOBJLine[256+i];
+@@ -9796,7 +10205,7 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+         {
+             if (CurUnit->Num == 0)
+             {
+-                for (int i = 0; i < 256; i++)
++                for (int i = 0; i < columns; i++)
+                 {
+                     u32 val1 = BGOBJLine[i];
+                     u32 val2 = BGOBJLine[256+i];
+@@ -9872,7 +10281,7 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
+             }
+             else
+             {
+-                for (int i = 0; i < 256; i++)
++                for (int i = 0; i < columns; i++)
+                 {
+                     u32 val1 = BGOBJLine[i];
+                     u32 val2 = BGOBJLine[256+i];
+@@ -9970,8 +10379,8 @@ void SoftRenderer::DrawScanline_BGOBJ(u32 line)
          ComposedObjCaptureIdentity.fill({});
  
      u64 backdrop;
@@ -713,7 +897,20 @@ index f89b808..e21d3c9 100644
  
      {
          u8 r = (backdrop & 0x001F) << 1;
-@@ -10774,14 +11089,14 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+@@ -10752,8 +11161,11 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+     u16* pal;
+     u32 extpal, extpalslot;
+ 
+-    u16 xoff = CurUnit->BGXPos[bgnum];
+     u16 yoff = CurUnit->BGYPos[bgnum] + line;
++    // Rows of background 1 that the game says are a picture as wide as the display, which does not go on
++    // at its sides: the strips show it reflected
++    const bool mirror = XShift && bgnum == 1 && (yoff & 0x1FF) < (GPU.Wide2D >> 16 & 0xFF);
++    u16 xoff = CurUnit->BGXPos[bgnum] + (!mirror ? XShift : XShift < 0 ? 0 : 256 - Columns);
+ 
+     if (bgcnt & 0x0040)
+     {
+@@ -10774,14 +11186,14 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
          tilesetaddr = ((bgcnt & 0x003C) << 12);
          tilemapaddr = ((bgcnt & 0x1F00) << 3);
  
@@ -730,7 +927,16 @@ index f89b808..e21d3c9 100644
      }
  
      // adjust Y position in tilemap
-@@ -10837,6 +11152,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+@@ -10818,7 +11230,7 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+ 
+         if (mosaic) lastxpos = xoff;
+ 
+-        for (int i = 0; i < 256; i++)
++        for (int i = 0; i < Columns; i++)
+         {
+             u32 xpos;
+             if (mosaic) xpos = xoff - CurBGXMosaicTable[i];
+@@ -10837,16 +11249,24 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
                                           + (((curtile & 0x0800) ? (7-(yoff&0x7)) : (yoff&0x7)) << 3);
  
                  if (mosaic) lastxpos = xpos;
@@ -744,7 +950,29 @@ index f89b808..e21d3c9 100644
              }
  
              // draw pixel
-@@ -10883,6 +11205,13 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+-            if (WindowMask[i] & (1<<bgnum))
++            const int column = mirror ? Columns - 1 - i : i;
++            if (WindowMask[column] & (1<<bgnum))
+             {
+                 u32 tilexoff = (curtile & 0x0400) ? (7-(xpos&0x7)) : (xpos&0x7);
+                 color = bgvram[(pixelsaddr + tilexoff) & bgvrammask];
+ 
+                 if (color)
+-                    drawPixel(*this, &BGOBJLine[i], curpal[color], 0x01000000<<bgnum);
++                    drawPixel(*this, &BGOBJLine[column], curpal[color], 0x01000000<<bgnum);
+             }
+ 
+             xoff++;
+@@ -10867,7 +11287,7 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+ 
+         if (mosaic) lastxpos = xoff;
+ 
+-        for (int i = 0; i < 256; i++)
++        for (int i = 0; i < Columns; i++)
+         {
+             u32 xpos;
+             if (mosaic) xpos = xoff - CurBGXMosaicTable[i];
+@@ -10883,10 +11303,18 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
                                           + (((curtile & 0x0800) ? (7-(yoff&0x7)) : (yoff&0x7)) << 2);
  
                  if (mosaic) lastxpos = xpos;
@@ -758,7 +986,33 @@ index f89b808..e21d3c9 100644
              }
  
              // draw pixel
-@@ -10953,14 +11282,14 @@ void SoftRenderer::DrawBG_Affine(u32 line, u32 bgnum)
+-            if (WindowMask[i] & (1<<bgnum))
++            const int column = mirror ? Columns - 1 - i : i;
++            if (WindowMask[column] & (1<<bgnum))
+             {
+                 u32 tilexoff = (curtile & 0x0400) ? (7-(xpos&0x7)) : (xpos&0x7);
+                 if (tilexoff & 0x1)
+@@ -10899,7 +11327,7 @@ void SoftRenderer::DrawBG_Text(u32 line, u32 bgnum)
+                 }
+ 
+                 if (color)
+-                    drawPixel(*this, &BGOBJLine[i], curpal[color], 0x01000000<<bgnum);
++                    drawPixel(*this, &BGOBJLine[column], curpal[color], 0x01000000<<bgnum);
+             }
+ 
+             xoff++;
+@@ -10934,8 +11362,8 @@ void SoftRenderer::DrawBG_Affine(u32 line, u32 bgnum)
+     s16 rotC = CurUnit->BGRotC[bgnum-2];
+     s16 rotD = CurUnit->BGRotD[bgnum-2];
+ 
+-    s32 rotX = CurUnit->BGXRefInternal[bgnum-2];
+-    s32 rotY = CurUnit->BGYRefInternal[bgnum-2];
++    s32 rotX = CurUnit->BGXRefInternal[bgnum-2] + XShift * rotA + s32(GPU.Wide2D & 0xFF00);
++    s32 rotY = CurUnit->BGYRefInternal[bgnum-2] + XShift * rotC;
+ 
+     if (bgcnt & 0x0040)
+     {
+@@ -10953,14 +11381,14 @@ void SoftRenderer::DrawBG_Affine(u32 line, u32 bgnum)
          tilesetaddr = ((bgcnt & 0x003C) << 12);
          tilemapaddr = ((bgcnt & 0x1F00) << 3);
  
@@ -775,7 +1029,36 @@ index f89b808..e21d3c9 100644
      }
  
      u16 curtile;
-@@ -11300,8 +11629,8 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+@@ -10968,7 +11396,7 @@ void SoftRenderer::DrawBG_Affine(u32 line, u32 bgnum)
+ 
+     yshift -= 3;
+ 
+-    for (int i = 0; i < 256; i++)
++    for (int i = 0; i < Columns; i++)
+     {
+         if (WindowMask[i] & (1<<bgnum))
+         {
+@@ -11029,8 +11457,8 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+     s16 rotC = CurUnit->BGRotC[bgnum-2];
+     s16 rotD = CurUnit->BGRotD[bgnum-2];
+ 
+-    s32 rotX = CurUnit->BGXRefInternal[bgnum-2];
+-    s32 rotY = CurUnit->BGYRefInternal[bgnum-2];
++    s32 rotX = CurUnit->BGXRefInternal[bgnum-2] + XShift * rotA + s32(GPU.Wide2D & 0xFF00);
++    s32 rotY = CurUnit->BGYRefInternal[bgnum-2] + XShift * rotC;
+ 
+     if (bgcnt & 0x0040)
+     {
+@@ -11250,7 +11678,7 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+             }
+             else
+             {
+-                for (int i = 0; i < 256; i++)
++                for (int i = 0; i < Columns; i++)
+                 {
+                     if (WindowMask[i] & (1<<bgnum))
+                     {
+@@ -11300,12 +11728,12 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
          {
              // 256-color bitmap
  
@@ -786,7 +1069,12 @@ index f89b808..e21d3c9 100644
  
              u8 color;
  
-@@ -11359,14 +11688,14 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+-            for (int i = 0; i < 256; i++)
++            for (int i = 0; i < Columns; i++)
+             {
+                 if (WindowMask[i] & (1<<bgnum))
+                 {
+@@ -11359,14 +11787,14 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
              tilesetaddr = ((bgcnt & 0x003C) << 12);
              tilemapaddr = ((bgcnt & 0x1F00) << 3);
  
@@ -803,7 +1091,27 @@ index f89b808..e21d3c9 100644
          }
  
          u16 curtile;
-@@ -11478,8 +11807,8 @@ void SoftRenderer::DrawBG_Large(u32 line) // BG is always BG2
+@@ -11375,7 +11803,7 @@ void SoftRenderer::DrawBG_Extended(u32 line, u32 bgnum)
+ 
+         yshift -= 3;
+ 
+-        for (int i = 0; i < 256; i++)
++        for (int i = 0; i < Columns; i++)
+         {
+             if (WindowMask[i] & (1<<bgnum))
+             {
+@@ -11462,8 +11890,8 @@ void SoftRenderer::DrawBG_Large(u32 line) // BG is always BG2
+     s16 rotC = CurUnit->BGRotC[0];
+     s16 rotD = CurUnit->BGRotD[0];
+ 
+-    s32 rotX = CurUnit->BGXRefInternal[0];
+-    s32 rotY = CurUnit->BGYRefInternal[0];
++    s32 rotX = CurUnit->BGXRefInternal[0] + XShift * rotA + s32(GPU.Wide2D & 0xFF00);
++    s32 rotY = CurUnit->BGYRefInternal[0] + XShift * rotC;
+ 
+     if (bgcnt & 0x0040)
+     {
+@@ -11478,12 +11906,12 @@ void SoftRenderer::DrawBG_Large(u32 line) // BG is always BG2
  
      // 256-color bitmap
  
@@ -814,7 +1122,20 @@ index f89b808..e21d3c9 100644
  
      u8 color;
  
-@@ -11584,7 +11913,7 @@ void SoftRenderer::InterleaveSprites(u32 prio)
+-    for (int i = 0; i < 256; i++)
++    for (int i = 0; i < Columns; i++)
+     {
+         if (WindowMask[i] & (1<<2))
+         {
+@@ -11576,6 +12004,7 @@ void SoftRenderer::ApplySpriteMosaicX()
+ template <SoftRenderer::DrawPixel drawPixel>
+ void SoftRenderer::InterleaveSprites(u32 prio)
+ {
++    const u32 columns = Columns;
+     u32* objLine = OBJLine[CurUnit->Num];
+     const ObjCaptureIdentityTag* objIdentity =
+         OBJLineCaptureIdentity.data() + (CurUnit->Num * kStructuredScreenWidth);
+@@ -11584,13 +12013,13 @@ void SoftRenderer::InterleaveSprites(u32 prio)
          + (CurUnit->Num * kStructuredScreenWidth);
      const bool faithfulObjTagsAvailable =
          OBJLineFaithfulCaptureTagsAvailable[CurUnit->Num];
@@ -823,7 +1144,23 @@ index f89b808..e21d3c9 100644
  
      if (CurUnit->DispCnt & 0x80000000)
      {
-@@ -11683,6 +12012,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+         u16* extpal = CurUnit->GetOBJExtPal();
+ 
+-        for (u32 i = 0; i < 256; i++)
++        for (u32 i = 0; i < columns; i++)
+         {
+             if ((objLine[i] & 0x70000) != prio) continue;
+             if (!(WindowMask[i] & 0x10))        continue;
+@@ -11616,7 +12045,7 @@ void SoftRenderer::InterleaveSprites(u32 prio)
+     {
+         // optimized no-extpal version
+ 
+-        for (u32 i = 0; i < 256; i++)
++        for (u32 i = 0; i < columns; i++)
+         {
+             if ((objLine[i] & 0x70000) != prio) continue;
+             if (!(WindowMask[i] & 0x10))        continue;
+@@ -11683,6 +12112,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
      }
  
      NumSprites[CurUnit->Num] = 0;
@@ -831,7 +1168,7 @@ index f89b808..e21d3c9 100644
      memset(OBJLine[CurUnit->Num], 0, 256*4);
      memset(OBJWindow[CurUnit->Num], 0, 256);
  
-@@ -11709,7 +12039,8 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11709,7 +12139,8 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
      }
      if (!(CurUnit->DispCnt & 0x1000)) return;
  
@@ -841,7 +1178,7 @@ index f89b808..e21d3c9 100644
      {
          auto objDirty = GPU.VRAMDirty_AOBJ.DeriveState(GPU.VRAMMap_AOBJ, GPU);
          if (UseFaithfulVulkan2D()) AcumularFielDirty(FaithfulDirty.AOBJ, objDirty);
-@@ -11722,7 +12053,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11722,7 +12153,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
          GPU.MakeVRAMFlat_BOBJCoherent(objDirty);
      }
  
@@ -850,7 +1187,7 @@ index f89b808..e21d3c9 100644
  
      const s32 spritewidth[16] =
      {
-@@ -11739,18 +12070,38 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11739,18 +12170,38 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
          64, 32, 64, 8
      };
  
@@ -892,7 +1229,18 @@ index f89b808..e21d3c9 100644
              if (renderer2dDebugControlsActive
                  && !Renderer2DDebugShouldDrawObject(CurUnit->Num, static_cast<u32>(sprnum), attrib))
                  continue;
-@@ -11795,6 +12146,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11785,8 +12236,8 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+                     continue;
+                 ypos = (sprline - ypos) & 0xFF;
+ 
+-                s32 xpos = (s32)(attrib[1] << 23) >> 23;
+-                if (xpos <= -boundwidth)
++                s32 xpos = (s32)((attrib[1] - XShift) << 23) >> 23;
++                if (xpos <= -boundwidth || xpos >= Columns)
+                     continue;
+ 
+                 DoDrawSprite(
+@@ -11795,6 +12246,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
                      faithfulObjTagAddressResolver);
  
                  NumSprites[CurUnit->Num]++;
@@ -900,7 +1248,18 @@ index f89b808..e21d3c9 100644
              }
              else
              {
-@@ -11819,6 +12171,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+@@ -11810,8 +12262,8 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
+                     continue;
+                 ypos = (sprline - ypos) & 0xFF;
+ 
+-                s32 xpos = (s32)(attrib[1] << 23) >> 23;
+-                if (xpos <= -width)
++                s32 xpos = (s32)((attrib[1] - XShift) << 23) >> 23;
++                if (xpos <= -width || xpos >= Columns)
+                     continue;
+ 
+                 DoDrawSprite(
+@@ -11819,6 +12271,7 @@ void SoftRenderer::DrawSpritesActivePipeline(u32 line, Unit* unit)
                      faithfulObjTagAddressResolver);
  
                  NumSprites[CurUnit->Num]++;
@@ -908,7 +1267,7 @@ index f89b808..e21d3c9 100644
              }
          }
      }
-@@ -11845,7 +12198,7 @@ void SoftRenderer::DrawSprite_Rotscale(
+@@ -11845,7 +12298,7 @@ void SoftRenderer::DrawSprite_Rotscale(
      u32 width, u32 height, s32 xpos, s32 ypos,
      FaithfulVramCaptureTagAddressResolver& tagAddressResolver)
  {
@@ -917,7 +1276,7 @@ index f89b808..e21d3c9 100644
      u16* attrib = &oam[num * 4];
      u16* rotparams = &oam[(((attrib[1] >> 9) & 0x1F) * 16) + 3];
  
-@@ -12136,7 +12489,7 @@ void SoftRenderer::DrawSprite_Normal(
+@@ -12136,7 +12589,7 @@ void SoftRenderer::DrawSprite_Normal(
      u32 num, u32 width, u32 height, s32 xpos, s32 ypos,
      FaithfulVramCaptureTagAddressResolver& tagAddressResolver)
  {
@@ -927,7 +1286,7 @@ index f89b808..e21d3c9 100644
  
      u32 pixelattr = ((attrib[2] & 0x0C00) << 6) | 0xC0000;
 diff --git a/src/GPU2D_Soft.h b/src/GPU2D_Soft.h
-index 1e99b9a..500eef8 100644
+index 1e99b9a..a7ea71d 100644
 --- a/src/GPU2D_Soft.h
 +++ b/src/GPU2D_Soft.h
 @@ -499,6 +499,8 @@ public:
@@ -939,7 +1298,7 @@ index 1e99b9a..500eef8 100644
      void ResetFrameskipState() noexcept override
      {
          FrameskipCapturaSuprimidaFrame = false;
-@@ -662,6 +664,17 @@ public:
+@@ -662,6 +664,23 @@ public:
      virtual void SeedStructuredVulkan2DCaptureBanksFromVram();
      virtual void SwapStructuredVulkan2DBuffers() noexcept;
  private:
@@ -950,6 +1309,12 @@ index 1e99b9a..500eef8 100644
 +    void PrepareHere(u32 num) noexcept;
 +
 +    bool OnLineThread = false;    // this renderer is the thread's own
++    struct SideStrips; // draws what a wide picture has at the sides of a line
++    std::unique_ptr<SideStrips> Sides;
++    void DrawSides(u32 line, const u8* state, bool enabled, u32 num, bool sprites, const u32* dst);
++    void WindowsOfLine(u32 line);
++    int XShift = 0;       // first column to draw: 0, or a strip's
++    int Columns = 256;    // how many
 +    u32 LineVCount = 0, LineXPos = 0;
 +    u8* LinePalette = nullptr;    // the game's, or a copy from when the line was handed over
 +    u8* LineOAM = nullptr;
@@ -957,7 +1322,7 @@ index 1e99b9a..500eef8 100644
      class IVulkan2DPipelineStrategy;
      class ActiveVulkan2DPipelineStrategy;
  
-@@ -718,7 +731,7 @@ private:
+@@ -718,7 +737,7 @@ private:
  
      alignas(8) u8 WindowMask[256];
  
@@ -966,7 +1331,7 @@ index 1e99b9a..500eef8 100644
      alignas(8) u8 OBJWindow[2][256];
      std::array<ObjCaptureIdentityTag, 2 * kStructuredScreenWidth> OBJLineCaptureIdentity {};
      std::array<bool, 2> OBJLineCaptureIdentityAvailable {};
-@@ -742,7 +755,8 @@ private:
+@@ -742,7 +761,8 @@ private:
      u8 FaithfulUniformScanoutProbeFirstReject = 0u;
      u32 CurrentSpriteRenderLine = kStructuredScreenHeight;
  
@@ -1099,7 +1464,7 @@ index 302ec8b..1f5fae5 100644
  
  void GPU3D::CheckFIFODMA() noexcept
 diff --git a/src/GPU3D.h b/src/GPU3D.h
-index bc89864..8a9424f 100644
+index bc89864..cc5c171 100644
 --- a/src/GPU3D.h
 +++ b/src/GPU3D.h
 @@ -117,6 +117,8 @@ public:
@@ -1111,6 +1476,15 @@ index bc89864..8a9424f 100644
      void Run() noexcept;
      void CheckFIFOIRQ() noexcept;
      void CheckFIFODMA() noexcept;
+@@ -383,6 +385,8 @@ public:
+     virtual void Blit(const GPU& gpu) {};
+ 
+     virtual void SetupAccelFrame() {}
++    /// Whether what goes with this renderer shows the 2D's sides (see GPU::Wide2D).
++    [[nodiscard]] virtual bool ShowsWide2D() const noexcept { return false; }
+     virtual void PrepareCaptureFrame() {}
+     virtual void BeginCaptureFrame() {}
+     virtual void SetCaptureScreenSwapHint(bool screenSwap, u32 captureCnt, u32 displayCnt)
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
 index 9038c15..1186029 100644
 --- a/src/GPU3D_OpenGL.cpp
@@ -1184,10 +1558,18 @@ index 9038c15..1186029 100644
  
  std::vector<u32> GLRenderer::CaptureColorTargetForDebug()
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 656b85b..1d1201e 100644
+index 656b85b..3e39fa2 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
-@@ -179,7 +179,11 @@ private:
+@@ -60,6 +60,7 @@ public:
+     u32* GetLine(int line) override;
+ 
+     void SetupAccelFrame() override;
++    [[nodiscard]] bool ShowsWide2D() const noexcept override { return true; }
+     void PrepareCaptureFrame() override;
+     void Blit(const GPU& gpu) override;
+ 
+@@ -179,7 +180,11 @@ private:
      bool Debug3dClearMagenta {};
      int ScreenW {}, ScreenH {};
  
@@ -1201,34 +1583,93 @@ index 656b85b..1d1201e 100644
      GLuint PixelbufferID {};
  
 diff --git a/src/GPU_OpenGL.cpp b/src/GPU_OpenGL.cpp
-index 80bf55b..3055dbc 100644
+index 80bf55b..1e5fbb7 100644
 --- a/src/GPU_OpenGL.cpp
 +++ b/src/GPU_OpenGL.cpp
-@@ -56,6 +56,7 @@ GLCompositor::GLCompositor(GLuint compShader) noexcept : CompShader(compShader)
+@@ -23,6 +23,8 @@
+ #include <cstdio>
+ #include <cstring>
+ 
++#include <cstring>
++#include <vector>
+ #include "NDS.h"
+ #include "GPU.h"
+ #include "GPU3D_OpenGL.h"
+@@ -56,12 +58,15 @@ GLCompositor::GLCompositor(GLuint compShader) noexcept : CompShader(compShader)
      WideOffsetLoc = glGetUniformLocation(CompShader, "uWideOffset");
      WideSceneLoc = glGetUniformLocation(CompShader, "uWideScene");
      WideBrightnessLoc = glGetUniformLocation(CompShader, "uWideBrightness");
 +    WideHudLoc = glGetUniformLocation(CompShader, "uWideHud");
++    Wide2DLoc = glGetUniformLocation(CompShader, "uWide2D");
  
      glUseProgram(CompShader);
      GLuint screenTextureUniform = glGetUniformLocation(CompShader, "ScreenTex");
-@@ -149,6 +150,7 @@ GLCompositor::GLCompositor(GLCompositor&& other) noexcept :
+     glUniform1i(screenTextureUniform, 0);
+     GLuint _3dTextureUniform = glGetUniformLocation(CompShader, "_3DTex");
+     glUniform1i(_3dTextureUniform, 1);
++    glUniform1i(glGetUniformLocation(CompShader, "SideTex"), 2);
+ 
+     // all this mess is to prevent bleeding
+ #define SETVERTEX(i, x, y, offset) \
+@@ -130,6 +135,7 @@ GLCompositor::~GLCompositor()
+ 
+     glDeleteFramebuffers(CompScreenOutputFB.size(), &CompScreenOutputFB[0]);
+     glDeleteTextures(1, &CompScreenInputTex);
++    glDeleteTextures(1, &CompSideInputTex);
+     glDeleteTextures(CompScreenOutputTex.size(), &CompScreenOutputTex[0]);
+ 
+     glDeleteVertexArrays(1, &CompVertexArrayID);
+@@ -149,16 +155,21 @@ GLCompositor::GLCompositor(GLCompositor&& other) noexcept :
      WideOffsetLoc(other.WideOffsetLoc),
      WideSceneLoc(other.WideSceneLoc),
      WideBrightnessLoc(other.WideBrightnessLoc),
 +    WideHudLoc(other.WideHudLoc),
++    Wide2DLoc(other.Wide2DLoc),
      CompVertices(other.CompVertices),
      CompShader(other.CompShader),
      CompVertexBufferID(other.CompVertexBufferID),
-@@ -178,6 +180,7 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+     CompVertexArrayID(other.CompVertexArrayID),
+     CompScreenInputTex(other.CompScreenInputTex),
++    CompSideInputTex(other.CompSideInputTex),
++    CompSideWidth(other.CompSideWidth),
+     CompScreenOutputTex(other.CompScreenOutputTex),
+     CompScreenOutputFB(other.CompScreenOutputFB)
+ {
+     other.CompScreenOutputFB = {};
+     other.CompScreenInputTex = {};
++    other.CompSideInputTex = {};
+     other.CompScreenOutputTex = {};
+     other.CompVertexArrayID = {};
+     other.CompVertexBufferID = {};
+@@ -178,6 +189,8 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
          WideOffsetLoc = other.WideOffsetLoc;
          WideSceneLoc = other.WideSceneLoc;
          WideBrightnessLoc = other.WideBrightnessLoc;
 +        WideHudLoc = other.WideHudLoc;
++        Wide2DLoc = other.Wide2DLoc;
          CompVertices = other.CompVertices;
  
          // Clean up these resources before overwriting them
-@@ -225,6 +228,7 @@ void GLCompositor::SetRenderSettings(int scale, int viewWidth) noexcept
+@@ -193,6 +206,10 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+         glDeleteTextures(1, &CompScreenInputTex);
+         CompScreenInputTex = other.CompScreenInputTex;
+ 
++        glDeleteTextures(1, &CompSideInputTex);
++        CompSideInputTex = other.CompSideInputTex;
++        CompSideWidth = other.CompSideWidth;
++
+         glDeleteTextures(CompScreenOutputTex.size(), &CompScreenOutputTex[0]);
+         CompScreenOutputTex = other.CompScreenOutputTex;
+ 
+@@ -201,6 +218,7 @@ GLCompositor& GLCompositor::operator=(GLCompositor&& other) noexcept
+ 
+         other.CompScreenOutputFB = {};
+         other.CompScreenInputTex = {};
++        other.CompSideInputTex = {};
+         other.CompScreenOutputTex = {};
+         other.CompVertexArrayID = {};
+         other.CompVertexBufferID = {};
+@@ -225,6 +243,7 @@ void GLCompositor::SetRenderSettings(int scale, int viewWidth) noexcept
      ViewWidth = viewWidth;
      ScreenW = viewWidth * scale;
      ScreenH = (384+2) * scale;
@@ -1236,7 +1677,47 @@ index 80bf55b..3055dbc 100644
  
      for (int i = 0; i < 2; i++)
      {
-@@ -276,8 +280,8 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+@@ -257,6 +276,39 @@ void GLCompositor::Stop(const GPU& gpu) noexcept
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+ }
+ 
++// The strips of both screens in one small texture: what is drawn is much wider than what is shown.
++void GLCompositor::UploadSides(const GPU& gpu, int buffer, int side) noexcept
++{
++    constexpr int stride = 256*3 + 1;
++    static thread_local std::vector<u32> packed;
++    packed.resize(size_t(side) * 2 * 3 * 384);
++    u32* out = packed.data();
++    for (int screen = 0; screen < 2; screen++)
++    {
++        const u32* strips = gpu.SideFramebuffer[buffer][screen].get();
++        for (int y = 0; y < 192; y++)
++            for (int part = 0; part < 3; part++)
++                for (int right = 0; right < 2; right++, out += side)
++                    memcpy(out, strips + (right * 192 + y) * stride + part * 256, side * sizeof(u32));
++    }
++
++    if (!CompSideInputTex) glGenTextures(1, &CompSideInputTex);
++    glActiveTexture(GL_TEXTURE2);
++    glBindTexture(GL_TEXTURE_2D, CompSideInputTex);
++    if (CompSideWidth != side)
++    {
++        CompSideWidth = side;
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, side * 2 * 3, 384, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, packed.data());
++    }
++    else
++        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side * 2 * 3, 384, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, packed.data());
++    glActiveTexture(GL_TEXTURE0);
++}
++
+ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+ {
+     int backbuf = gpu.FrontBuffer ^ 1;
+@@ -276,14 +328,19 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
  
      // Same rule as desktop WideMelon: only widen frames where engine A shows
      // 3D on BG0 on the top screen. Everything else gets black wings.
@@ -1247,7 +1728,18 @@ index 80bf55b..3055dbc 100644
      const bool wideScene = ViewWidth != 256
          && engineAOnTop
          && unitA.Enabled
-@@ -294,20 +298,59 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+         && (unitA.DispCnt & 0x10108) == 0x10108
+         && !(unitA.DispCnt & 0x80);
+ 
++    // A game that shows more of its 2D level puts the 2D of both screens in the sides, and its HUD itself.
++    const int side2D = gpu.WideSide() == (ViewWidth - 256) / 2 && gpu.SideFramebuffer[backbuf][0] ? gpu.WideSide() : 0;
++    if (side2D) UploadSides(gpu, backbuf, side2D);
++    glUniform1i(Wide2DLoc, side2D);
++
+     glUniform1f(WideRatioLoc, ViewWidth / 256.0f);
+     glUniform1i(WideOffsetLoc, (ViewWidth - 256) / 2);
+     glUniform1i(WideSceneLoc, wideScene ? 1 : 0);
+@@ -294,20 +351,61 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
      glActiveTexture(GL_TEXTURE0);
      glBindTexture(GL_TEXTURE_2D, CompScreenInputTex);
  
@@ -1256,7 +1748,7 @@ index 80bf55b..3055dbc 100644
      if (gpu.Framebuffer[backbuf][0] && gpu.Framebuffer[backbuf][1])
      {
 +        // The shader reads where each pixel goes from two free bits.
-+        if (wideScene && WideMelon::HudAtSides.load(std::memory_order_relaxed))
++        if (wideScene && !side2D && WideMelon::HudAtSides.load(std::memory_order_relaxed))
 +        {
 +            static_assert(WideMelon::HudFinder::Width == 256);
 +            u32* lines = gpu.Framebuffer[backbuf][0].get();
@@ -1289,7 +1781,9 @@ index 80bf55b..3055dbc 100644
 +    // top one shows a capture of its last picture, only 256 wide. Black sides on
 +    // those would flicker, so they keep the sides of that same picture. If its HUD
 +    // went to the sides they keep all of it: the capture has the HUD in the middle.
-+    if (wideScene)
++    if (side2D)
++        KeptSides = MaxKeptSides;
++    else if (wideScene)
 +        KeptSides = 0;
 +    else if (ViewWidth != 256 && !engineAOnTop && KeptSides < MaxKeptSides)
 +    {
@@ -1308,7 +1802,7 @@ index 80bf55b..3055dbc 100644
  
  void GLCompositor::SetOutputTexture(int buf, GLuint texture)
 diff --git a/src/GPU_OpenGL.h b/src/GPU_OpenGL.h
-index d822f56..99f586b 100644
+index d822f56..9427054 100644
 --- a/src/GPU_OpenGL.h
 +++ b/src/GPU_OpenGL.h
 @@ -21,6 +21,8 @@
@@ -1329,11 +1823,12 @@ index d822f56..99f586b 100644
  
      GLuint CompShader {};
      GLuint CompScaleLoc = 0;
-@@ -60,6 +64,11 @@ private:
+@@ -60,6 +64,12 @@ private:
      GLint WideOffsetLoc = -1;
      GLint WideSceneLoc = -1;
      GLint WideBrightnessLoc = -1;
 +    GLint WideHudLoc = -1;
++    GLint Wide2DLoc = -1;
 +
 +    WideMelon::HudFinder Hud;
 +    bool HudMoved = false; // in the last wide picture
@@ -1341,19 +1836,33 @@ index d822f56..99f586b 100644
  
      GLuint CompVertexBufferID = 0;
      GLuint CompVertexArrayID = 0;
+@@ -72,6 +82,9 @@ private:
+     std::array<CompVertex, 2*3*2> CompVertices {};
+ 
+     GLuint CompScreenInputTex = 0;
++    GLuint CompSideInputTex = 0; // the 2D's sides, made the first time a game has them
++    int CompSideWidth = 0;
++    void UploadSides(const GPU& gpu, int buffer, int side) noexcept;
+     std::array<GLuint, 2> CompScreenOutputTex {};
+     std::array<GLuint, 2> CompScreenOutputFB {};
+ };
 diff --git a/src/GPU_OpenGL_shaders.h b/src/GPU_OpenGL_shaders.h
-index d37f582..757b701 100644
+index d37f582..b52a738 100644
 --- a/src/GPU_OpenGL_shaders.h
 +++ b/src/GPU_OpenGL_shaders.h
-@@ -55,6 +55,7 @@ uniform uint u3DScale;
+@@ -55,8 +55,11 @@ uniform uint u3DScale;
  uniform int uWideOffset;
  uniform int uWideScene;
  uniform ivec2 uWideBrightness;
 +uniform int uWideHud;
++uniform int uWide2D; // pixels of 2D at each side, 0 if the game has none
  
  uniform usampler2D ScreenTex;
++uniform usampler2D SideTex; // left strips and then right ones, for each of the three parts of ScreenTex
  uniform sampler2D _3DTex;
-@@ -73,12 +74,39 @@ ivec4 Fetch3D(float xpos, float ypos)
+ 
+ smooth in vec2 fTexcoord;
+@@ -73,12 +76,40 @@ ivec4 Fetch3D(float xpos, float ypos)
      return ivec4(texelFetch(_3DTex, coord, 0).bgra * vec4(63,63,63,31));
  }
  
@@ -1387,7 +1896,8 @@ index d37f582..757b701 100644
 +            scenery = true; // the HUD was here
 +    }
 +
-+    if (scenery)
++    bool strip = scenery && uWide2D != 0;
++    if (scenery && !strip)
      {
          // Wings only exist for the 3D layer of the top screen. The 2D layers
 -        // stay native, so the HUD keeps its original place in the middle.
@@ -1395,29 +1905,42 @@ index d37f582..757b701 100644
          ivec4 wing = ivec4(0);
          if (uWideScene != 0 && fTexcoord.y < 192.0)
          {
-@@ -107,7 +135,8 @@ void main()
+@@ -107,7 +138,21 @@ void main()
          return;
      }
  
 -    ivec4 pixel = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord), 0));
 +    ivec2 flatpos = ivec2(vec2(flatx, fTexcoord.y));
-+    ivec4 pixel = ivec4(texelFetch(ScreenTex, flatpos, 0));
++    ivec4 pixel, below, control;
++    if (strip)
++    {
++        ivec2 pos = ivec2(int(floor(flatx)) + (flatx < 0.0 ? uWide2D : uWide2D - 256), flatpos.y);
++        pixel = ivec4(texelFetch(SideTex, pos, 0));
++        below = ivec4(texelFetch(SideTex, pos + ivec2(uWide2D * 2, 0), 0));
++        control = ivec4(texelFetch(SideTex, pos + ivec2(uWide2D * 4, 0), 0));
++    }
++    else
++    {
++        pixel = ivec4(texelFetch(ScreenTex, flatpos, 0));
++        below = ivec4(texelFetch(ScreenTex, flatpos + ivec2(256,0), 0));
++        control = ivec4(texelFetch(ScreenTex, flatpos + ivec2(512,0), 0));
++    }
  
      ivec4 mbright = ivec4(texelFetch(ScreenTex, ivec2(256*3, int(fTexcoord.y)), 0));
      int dispmode = mbright.b & 0x3;
-@@ -119,8 +148,8 @@ void main()
+@@ -119,8 +164,8 @@ void main()
      if (dispmode == 1)
      {
          ivec4 val1 = pixel;
 -        ivec4 val2 = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord) + ivec2(256,0), 0));
 -        ivec4 val3 = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord) + ivec2(512,0), 0));
-+        ivec4 val2 = ivec4(texelFetch(ScreenTex, flatpos + ivec2(256,0), 0));
-+        ivec4 val3 = ivec4(texelFetch(ScreenTex, flatpos + ivec2(512,0), 0));
++        ivec4 val2 = below;
++        ivec4 val3 = control;
  
          int compmode = val3.a & 0xF;
          int eva, evb, evy;
 diff --git a/src/NDS.cpp b/src/NDS.cpp
-index 11be45f..e582a91 100644
+index 11be45f..930011f 100644
 --- a/src/NDS.cpp
 +++ b/src/NDS.cpp
 @@ -237,6 +237,12 @@ void NDS::SetGdbArgs(std::optional<GDBArgs> args) noexcept
@@ -1590,18 +2113,23 @@ index 11be45f..e582a91 100644
          if (rem >= prod)
          {
              rem -= prod;
-@@ -3197,6 +3284,7 @@ u32 NDS::ARM9IORead32(u32 addr)
+@@ -3197,6 +3284,8 @@ u32 NDS::ARM9IORead32(u32 addr)
  
      // NO$GBA debug register "Clock Cycles"
      // Since it's a 64 bit reg. the CPU will access it in two parts:
++    case REG_WIDE_2D: return GPU.WideSideAvailable();
 +    case REG_DISPLAY_REFRESH: return Platform::RequestedDisplayRefresh() == 1 ? 1 : 2;
      case 0x04FFFA20: return (u32)(GetSysClockCycles(0) & 0xFFFFFFFF);
      case 0x04FFFA24: return (u32)(GetSysClockCycles(0) >> 32);
      }
-@@ -3532,6 +3620,11 @@ void NDS::ARM9IOWrite32(u32 addr, u32 val)
+@@ -3532,6 +3621,15 @@ void NDS::ARM9IOWrite32(u32 addr, u32 val)
  {
      switch (addr)
      {
++    case REG_WIDE_2D:
++        GPU.NextWide2D = (val & 0xFF) && (val & 0xFF) == GPU.WideSideAvailable() ? val & 0xFFFFFF : 0;
++        return;
++
 +    case REG_DISPLAY_REFRESH:
 +        if (Platform::RequestedDisplayRefresh() == 0)
 +            NextDisplayRefresh = val == 2 ? 2 : 1;
@@ -1611,10 +2139,10 @@ index 11be45f..e582a91 100644
          GPU.SetDispStat(0, val & 0xFFFF);
          GPU.SetVCount(val >> 16);
 diff --git a/src/NDS.h b/src/NDS.h
-index 71a2ca1..cf324cb 100644
+index 71a2ca1..207c837 100644
 --- a/src/NDS.h
 +++ b/src/NDS.h
-@@ -268,6 +268,23 @@ public: // TODO: Encapsulate the rest of these members
+@@ -268,6 +268,27 @@ public: // TODO: Encapsulate the rest of these members
      u64 ARM9Timestamp, ARM9Target;
      u64 ARM7Timestamp, ARM7Target;
      u32 ARM9ClockShift;
@@ -1631,6 +2159,10 @@ index 71a2ca1..cf324cb 100644
 +    u32 NextDisplayRefresh = 1;
 +    /// (Not a DS register.) Reads as the most the display can do, 0 on a DS or another emulator.
 +    static constexpr u32 REG_DISPLAY_REFRESH = 0x04FFFA80;
++    /// Reads how many pixels more the picture has at each side (0 without widescreen). A game that
++    /// has level to show there writes them, and in bits 8-15 how far its map begins to the left
++    /// (see GPU::Wide2D), and the 2D fills the sides. Writing 0 leaves things as they were.
++    static constexpr u32 REG_WIDE_2D = 0x04FFFA84;
 +
 +    /// Whether the time both CPUs spend waiting is skipped, instead of run through in small steps. The
 +    /// result is the same (off is only for checking that).
@@ -1638,7 +2170,7 @@ index 71a2ca1..cf324cb 100644
  
      u32 IME[2];
      u32 IE[2];
-@@ -527,6 +544,8 @@ protected:
+@@ -527,6 +548,8 @@ protected:
      u64 LastSysClockCycles;
      u64 FrameStartTimestamp;
      u64 NextTarget();

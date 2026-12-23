@@ -60,6 +60,7 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
     private var width = 0f
     private var height = 0f
     private var frameViewWidth = SCREEN_WIDTH
+    private var frameWideBottom = false
 
     private var backgroundWidth = 0
     private var backgroundHeight = 0
@@ -183,8 +184,11 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
         )
 
         // Wide frames only have extra content on the top screen. The bottom screen is still 256 pixels wide,
-        // centered in the frame, so crop to that
-        val bottomLeft = (1f - SCREEN_WIDTH.toFloat() / frameViewWidth) / 2f
+        // centered in the frame, so crop to that,
+        // unless the game shows more of its level on both and there is room for it around that area.
+        val wideBottomRect = if (frameWideBottom) bottomScreenRect?.let { widenedBottomRect(it) } else null
+        val bottomRect = wideBottomRect ?: bottomScreenRect
+        val bottomLeft = if (wideBottomRect != null) 0f else (1f - SCREEN_WIDTH.toFloat() / frameViewWidth) / 2f
         val bottomRight = 1f - bottomLeft
         val bottomUvs = floatArrayOf(
             bottomLeft, 1f,
@@ -214,9 +218,9 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
 
         if (bottomOnTop) {
             topScreenRect?.let { addTarget(ScreenDrawTarget(it, topUvs, topAlpha, false)) }
-            bottomScreenRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, bottomAlpha, true)) }
+            bottomRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, bottomAlpha, true)) }
         } else {
-            bottomScreenRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, bottomAlpha, false)) }
+            bottomRect?.let { addTarget(ScreenDrawTarget(it, bottomUvs, bottomAlpha, false)) }
             topScreenRect?.let { addTarget(ScreenDrawTarget(it, topUvs, topAlpha, true)) }
         }
         hybridTopScreenRect?.let { addTarget(ScreenDrawTarget(it, topUvs, hybridAlpha, hybridOnTop)) }
@@ -238,6 +242,25 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, screensVbo)
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexBufferSize, vertexBuffer, GLES30.GL_STATIC_DRAW)
         screenIndices = vertexBuffer.capacity() / 5 // Each vertex has 5 values
+    }
+
+    /**
+     * The area of the bottom screen with the sides of a wide frame added, or null if they don't fit or would cover the
+     * top screen. The native part stays in place, so touches still match.
+     */
+    private fun widenedBottomRect(rect: Rect): Rect? {
+        val newWidth = (rect.width * frameViewWidth / SCREEN_WIDTH.toFloat()).roundToInt()
+        val left = rect.x - (newWidth - rect.width) / 2
+        val spare = left.coerceAtMost((width - left - newWidth).toInt())
+        // one or two pixels over the edge are only rounding
+        if (spare < -2 || hybridBottomScreenRect != null) {
+            return null
+        }
+        val widened = Rect(left, rect.y, newWidth, rect.height)
+        val top = topScreenRect ?: return widened
+        val overlaps = left < top.x + top.width && top.x < left + newWidth &&
+            rect.y < top.y + top.height && top.y < rect.y + rect.height
+        return widened.takeUnless { overlaps }
     }
 
     private fun buildScreenVertexData(rect: Rect, uvs: FloatArray, alpha: Float): FloatArray {
@@ -293,8 +316,9 @@ class DSRenderer(private val context: Context) : EmulatorRenderer {
             return
         }
 
-        if (presentFrameWrapper.viewWidth != frameViewWidth) {
+        if (presentFrameWrapper.viewWidth != frameViewWidth || presentFrameWrapper.wideBottom != frameWideBottom) {
             frameViewWidth = presentFrameWrapper.viewWidth
+            frameWideBottom = presentFrameWrapper.wideBottom
             updateScreenCoordinates()
         }
 

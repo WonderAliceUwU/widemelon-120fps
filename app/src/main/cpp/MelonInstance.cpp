@@ -3634,6 +3634,8 @@ u32 MelonInstance::runFrame(bool frameskipSolicitado)
     });
     processExactLiveGuideBeforeRunFrame();
     u32 nLines = nds->RunFrame();
+    if (renderFrame != nullptr)
+        renderFrame->wide2D = nds->GPU.WideSide() != 0;
     if (lowLatencyEnabled && currentRenderer == Renderer::Vulkan)
     {
         if (auto* renderer2D = dynamic_cast<GPU2D::SoftRenderer*>(&nds->GPU.GetRenderer2D()))
