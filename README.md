@@ -64,9 +64,10 @@ standing still, with OpenGL. Busier scenes have not been measured and can drop b
 There is no download yet: [build it](docs/refresh-120hz.md#building). It installs next to WideMelon as "WideMelon 120"
 (`io.github.pruefsumme.widemelon.p120`).
 
-You also need a screen that runs at 120 Hz and a patch for your game. There are eleven so far, all work in progress:
+You also need a screen that runs at 120 Hz and a patch for your game. There are fifteen so far, all work in progress:
 Pokémon Black and White 2 (overworld and battles), Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows,
-Spider-Man 3, Spider-Man: Friend or Foe, Ultimate Spider-Man, Mario Kart DS, Sonic Rush, and Sonic Chronicles. Get them, with the progress of each and the widescreen codes for Sonic Rush, in
+Spider-Man 3, Spider-Man: Friend or Foe, Ultimate Spider-Man, Mario Kart DS, New Super Mario Bros., Sonic Rush, Sonic Rush Adventure, Sonic Chronicles, Pokémon Ranger,
+and Bakugan Battle Brawlers. Get them, with the progress of each and the widescreen codes for Sonic Rush, in
 [ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats). Turn on either the 60 or the 120 fps
 codes of a game, never both.
 
