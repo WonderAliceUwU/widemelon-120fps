@@ -33,7 +33,7 @@ Please don't report problems with it there.
 - **Real 120 Hz.** The emulated DS screen can refresh 120 times a second. No frames are generated: the game itself
   draws them.
 - **Only where a patch asks for it.** A game needs a 120 fps patch. Without one it plays as always, and a patched game
-  goes back to its own speed in the scenes the patch does not cover, such as menus or battles.
+  goes back to its own speed in the scenes the patch does not cover. The newest patches cover menus, texts and the title too.
 - **DS processor speed.** *Settings › System › DS processor speed*: x1, x2, x4 or automatic, which is the default and
   uses x4 at 120 Hz.
 - **A faster core.** Less work for the same picture in the 2D layers and the geometry engine, and a build guided by a
@@ -52,7 +52,7 @@ Please don't report problems with it there.
   [patch](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats) makes the game draw more of its level, so nothing is
   stretched. Sonic Rush is the first one. Each screen gets wider only where it has room: with a 4:3 second display, the bottom
   one stays as the original. It needs OpenGL. [How it works](docs/refresh-120hz.md#2d-games-in-widescreen-more-picture-at-the-sides).
-- **Whole cheat folders at once.** A switch on each folder turns all its cheats on or off, as a 120 fps patch can have
+- **Whole cheat folders at once.** A switch on each folder turns all its cheats on or off for patches that come in
   dozens of parts.
 - **A build for the Retroid Pocket Duo**, next to the general one.
 
@@ -64,10 +64,10 @@ standing still, with OpenGL. Busier scenes have not been measured and can drop b
 There is no download yet: [build it](docs/refresh-120hz.md#building). It installs next to WideMelon as "WideMelon 120"
 (`io.github.pruefsumme.widemelon.p120`).
 
-You also need a screen that runs at 120 Hz and a patch for your game. There are fifteen so far, all work in progress:
-Pokémon Black and White 2 (overworld and battles), Platinum and SoulSilver (overworld), Spider-Man: Web of Shadows,
+You also need a screen that runs at 120 Hz and a patch for your game. There are eighteen so far, all work in progress:
+Pokémon Black, White 2, Platinum and SoulSilver, Spider-Man: Web of Shadows,
 Spider-Man 3, Spider-Man: Friend or Foe, Ultimate Spider-Man, Mario Kart DS, New Super Mario Bros., Sonic Rush, Sonic Rush Adventure, Sonic Chronicles, Pokémon Ranger,
-and Bakugan Battle Brawlers. Get them, with the progress of each and the widescreen codes for Sonic Rush, in
+Bakugan Battle Brawlers, Ben 10: Protector of Earth, Code Lyoko and SpongeBob: The Yellow Avenger. Get them, with the progress of each and the widescreen codes for Sonic Rush, in
 [ds-3ds-60fps-120fps](https://github.com/WonderAliceUwU/ds-3ds-60fps-120fps#cheats). Turn on either the 60 or the 120 fps
 codes of a game, never both.
 
